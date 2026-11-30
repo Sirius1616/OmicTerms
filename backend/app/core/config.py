@@ -1,5 +1,6 @@
 import warnings
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
+from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     AnyUrl,
@@ -52,11 +53,42 @@ class Settings(BaseSettings):
             self.FRONTEND_HOST
         ]
 
+    DATABASE_URL: str | None = None
     DATABASE_PORT: int = 5432
     DATABASE_HOST: str
     DATABASE_USERNAME: str
     DATABASE_PASSWORD: str
     DATABASE_NAME: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _expand_database_url(cls, values: Any) -> Any:
+        """Accept a Railway-style single ``DATABASE_URL`` connection string.
+
+        Managed platforms (Railway, Heroku, Fly) hand out one URL instead of
+        discrete fields. When ``DATABASE_URL`` is present it takes precedence
+        and is decomposed into the discrete ``DATABASE_*`` fields this app
+        already uses — existing deployments that set those fields directly
+        (docker-compose, CI, local .env) are unaffected.
+        """
+        if not isinstance(values, dict):
+            return values
+        raw_url = values.get("DATABASE_URL")
+        if not raw_url or not isinstance(raw_url, str):
+            return values
+        parsed = urlsplit(raw_url)
+        scheme = parsed.scheme.split("+", 1)[0]
+        if scheme not in ("postgres", "postgresql"):
+            raise ValueError(
+                f"DATABASE_URL must be a PostgreSQL connection string, "
+                f"got scheme '{parsed.scheme}'"
+            )
+        values["DATABASE_USERNAME"] = unquote(parsed.username or "")
+        values["DATABASE_PASSWORD"] = unquote(parsed.password or "")
+        values["DATABASE_HOST"] = parsed.hostname or ""
+        values["DATABASE_PORT"] = parsed.port or 5432
+        values["DATABASE_NAME"] = parsed.path.lstrip("/") or ""
+        return values
 
     @computed_field
     @property

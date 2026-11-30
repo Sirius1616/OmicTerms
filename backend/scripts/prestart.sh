@@ -3,6 +3,9 @@
 set -e
 set -x
 
+# Launch port: Railway assigns PORT per service; compose/local default 8000.
+PORT="${PORT:-8000}"
+
 # Let the DB start
 python -m app.backend_pre_start
 
@@ -13,4 +16,4 @@ alembic upgrade head
 python -m app.initial_data
 
 # Launch the API
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+exec uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
