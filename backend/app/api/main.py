@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
+    compatibility,
     documents,
     evidence,
     experiments,
@@ -39,3 +40,4 @@ api_router.include_router(imports.router)
 api_router.include_router(runs.router)
 api_router.include_router(findings.router)
 api_router.include_router(registry.router)
+api_router.include_router(compatibility.router)

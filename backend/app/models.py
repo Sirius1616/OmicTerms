@@ -575,6 +575,40 @@ class FormatsPublic(SQLModel):
     count: int
 
 
+#  ------  COMPATIBILITY (Story 23)  --------
+
+
+class CompatibilityCheckPublic(SQLModel):
+    """One deterministic finding. The code identifies the check (shared with
+    the Story 18 catalogue where semantics match); severity and result carry
+    the outcome."""
+
+    check: str
+    code: str
+    severity: str
+    result: str
+    detail: str
+    remediation: str | None = None
+    provenance: str
+
+
+class CompatibilityPairReport(SQLModel):
+    dataset_a_id: uuid.UUID
+    dataset_a_name: str
+    dataset_b_id: uuid.UUID
+    dataset_b_name: str
+    intended_use: str | None = None
+    verdict: str
+    checks: list[CompatibilityCheckPublic] = []
+
+
+class CompatibilityReportsPublic(SQLModel):
+    experiment_id: uuid.UUID
+    intended_use: str | None = None
+    count: int
+    reports: list[CompatibilityPairReport] = []
+
+
 class EvidenceGraphEdgePublic(SQLModel):
     id: uuid.UUID
     source_id: uuid.UUID

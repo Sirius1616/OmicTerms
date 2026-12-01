@@ -239,6 +239,7 @@ docs/
 | --- | --- |
 | [`docs/validation-codes.md`](docs/validation-codes.md) | every issue code the validation engine can emit |
 | [`docs/adapters.md`](docs/adapters.md) | tool/format registry semantics and the adapter mapping table |
+| [`docs/compatibility-rules.md`](docs/compatibility-rules.md) | the deterministic dataset compatibility rule table |
 | [`docs/deploy-railway.md`](docs/deploy-railway.md) | full Railway deployment walkthrough |
 | [`docs/contributing.md`](docs/contributing.md) | CI quality gates and how to run them locally |
 | [`docs/design-tokens.md`](docs/design-tokens.md) | frontend design-token reference |
