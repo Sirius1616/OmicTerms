@@ -12,7 +12,6 @@ import json
 import uuid
 
 import pytest
-from sqlmodel import Session
 
 from app.models import AnalysisArtifact
 
@@ -153,7 +152,7 @@ def test_pca_run_succeeds_and_variance_sums_within_one(client, session, upload_e
         ["f1", "1", "2", "3", "4", "5", "6"],
         ["f2", "2", "4", "6", "8", "10", "12"],
     ]
-    document, run = _run_analysis(
+    _document, run = _run_analysis(
         client, headers, experiment_id, sample_id, rows, analysis_type="pca"
     )
     assert run["status"] == "succeeded", run
@@ -216,7 +215,7 @@ def test_artifacts_require_run_ownership(client, session, upload_env):
     owner = _user(client, session, "artifact-owner")
     stranger = _user(client, session, "artifact-stranger")
     _, experiment_id, sample_id = _make_experiment(client, owner)
-    document, run = _run_analysis(client, owner, experiment_id, sample_id)
+    _document, run = _run_analysis(client, owner, experiment_id, sample_id)
 
     response = client.get(f"/api/v1/runs/{run['id']}/artifacts", headers=stranger)
     assert response.status_code == 404

@@ -399,7 +399,9 @@ function RunDetail({ run }: { run: AnalysisRunPublic }) {
     queryKey: ["analysis-artifacts", run.id],
     queryFn: () => analysisApi.listRunArtifacts(run.id),
     refetchInterval: (query) =>
-      (query.state.data?.count ?? 0) === 0 && run.status !== "failed" ? 2000 : false,
+      (query.state.data?.count ?? 0) === 0 && run.status !== "failed"
+        ? 2000
+        : false,
   })
   const [payload, setPayload] = useState<AnalysisArtifactPayload | null>(null)
   const [error, setError] = useState<string | null>(null)

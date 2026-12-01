@@ -109,15 +109,15 @@ test("analysis journey: run differential expression and read results", async ({
   await page.getByTestId("analysis-run-button").click()
 
   // The run appears and reaches succeeded with the planted feature on top.
-  await expect(page.getByTestId("analysis-runs")).toBeVisible({ timeout: 15000 })
+  await expect(page.getByTestId("analysis-runs")).toBeVisible({
+    timeout: 15000,
+  })
   await expect(page.getByTestId("analysis-run-detail")).toBeVisible({
     timeout: 15000,
   })
   await expect(page.getByTestId("de-results")).toContainText("ONCO")
   await expect(page.getByTestId("de-results")).toContainText("q (BH)")
-  await expect(
-    page.getByText(/Artifact sha256:/),
-  ).toBeVisible()
+  await expect(page.getByText(/Artifact sha256:/)).toBeVisible()
 
   void experimentId
   void document

@@ -101,9 +101,7 @@ test.describe("Application shell", () => {
     await page.getByRole("link", { name: "Reports", exact: true }).click()
 
     await expect(page).toHaveURL(/\/reports$/)
-    await expect(
-      page.getByRole("heading", { name: "Reports" }),
-    ).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Reports" })).toBeVisible()
     await expect(page.getByText(/not yet implemented/)).toBeVisible()
   })
 

@@ -82,7 +82,11 @@ export const analysisApi = {
     })) as unknown
     // The generated axios client may hand back a parsed object, a string,
     // or a Blob depending on content-type handling.
-    if (response && typeof response === "object" && "kind" in (response as object)) {
+    if (
+      response &&
+      typeof response === "object" &&
+      "kind" in (response as object)
+    ) {
       return response as AnalysisArtifactPayload
     }
     const text =
