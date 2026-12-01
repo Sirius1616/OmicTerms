@@ -23,6 +23,16 @@ from tests.utils.user import create_user, login_headers
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def _no_executor(monkeypatch):
+    """Story 66 schedules the GEO executor in-process after the response;
+    these tests cover record/job lifecycle and tenancy, so keep the executor
+    inert (the executor itself is covered in test_geo_import_route.py)."""
+    monkeypatch.setattr(
+        "app.api.routes.imports._execute_queued_import", lambda *a, **k: None
+    )
+
+
 def _email(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}@example.com"
 

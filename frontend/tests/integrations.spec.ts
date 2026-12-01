@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright"
-import { expect, type Page, test } from "@playwright/test"
+import { expect, test } from "@playwright/test"
 
 // Story 24 — Integrations page: registry tab (seed data, honest statuses,
 // category filter) and compatibility tab (run the Story 23 deterministic

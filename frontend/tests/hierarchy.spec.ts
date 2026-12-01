@@ -63,7 +63,7 @@ async function apiUpload(
 test("create, rename, and delete each level of the hierarchy", async ({
   page,
 }) => {
-  const token = await superuserToken(page)
+  const _token = await superuserToken(page)
   const projectName = `Managed ${Date.now()}`
 
   // Create a project from the page.

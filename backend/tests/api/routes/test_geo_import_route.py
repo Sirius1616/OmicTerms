@@ -1,0 +1,252 @@
+"""Story 66 — repository import execution endpoint (GEO).
+
+Route-level tests for the in-process executor. The network is fully stubbed
+with the recorded real-response fixtures (GSE100001), so these verify the
+wiring: POST creates the record, the scheduled executor runs it to
+`succeeded`, the resolved ids and the imported Document land on the record,
+and failures become honest terminal states — without touching NCBI.
+"""
+
+import gzip
+import json
+import uuid
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlmodel import select
+
+from app.core.config import settings
+from app.integration.repositories import geo
+from app.models import (
+    Document,
+    ExternalRepoType,
+    ImportJobStatus,
+    RepositoryImportStatus,
+    Sample,
+)
+
+pytestmark = pytest.mark.integration
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+MATRIX_FIXTURE = FIXTURES / "GSE100001_series_matrix.txt"
+FPKM_FIXTURE = FIXTURES / "GSE100001_fpkm_head50.txt.gz"
+
+
+@pytest.fixture(autouse=True)
+def _background_uses_test_db(monkeypatch):
+    """The import executor opens a fresh session from ``crud.engine``; point
+    that at the test engine so in-process execution lands in the same
+    (StaticPool) database."""
+    from app import crud
+    from tests import conftest
+
+    monkeypatch.setattr(crud, "engine", conftest.engine)
+
+
+@pytest.fixture()
+def upload_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.api.routes.documents.run_extraction_job", lambda job_id: None
+    )
+    return tmp_path
+
+
+@pytest.fixture()
+def geo_mock_client(monkeypatch):
+    """Patches GeoClient so the executor serves recorded real GSE100001
+    responses instead of touching the network."""
+    matrix_bytes = gzip.compress(MATRIX_FIXTURE.read_bytes())
+    fpkm_bytes = FPKM_FIXTURE.read_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url.path)
+        if "/matrix/" in url and url.endswith("series_matrix.txt.gz"):
+            return httpx.Response(200, content=matrix_bytes)
+        if url.endswith("GSE100001_genes-2.fpkm_tracking.gz"):
+            return httpx.Response(200, content=fpkm_bytes)
+        return httpx.Response(404)
+
+    mock_client = geo.GeoClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(geo, "GeoClient", lambda: mock_client)
+
+
+def _email(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:8]}@example.com"
+
+
+def _user(client, session):
+    from tests.utils.user import create_user, login_headers
+
+    email = _email("importer")
+    create_user(session, email)
+    return login_headers(client, email)
+
+
+def _make_experiment(client, headers):
+    project = client.post(
+        "/api/v1/projects/", json={"name": f"P-{uuid.uuid4().hex[:6]}"}, headers=headers
+    ).json()
+    experiment = client.post(
+        f"/api/v1/projects/{project['id']}/experiments",
+        json={"name": "Experiment"},
+        headers=headers,
+    ).json()
+    return project["id"], experiment["id"]
+
+
+def _get_import(client, headers, import_id):
+    return client.get(f"/api/v1/imports/{import_id}", headers=headers).json()
+
+
+def test_post_import_executes_to_success(
+    upload_env, geo_mock_client, client, session
+):
+    headers = _user(client, session)
+    response = client.post(
+        "/api/v1/imports/",
+        params={"repo": "geo", "accession": "GSE100001"},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    created = response.json()
+    assert created["status"] == "pending"
+
+    imp = _get_import(client, headers, created["id"])
+    assert imp["status"] == RepositoryImportStatus.succeeded.value
+    assert imp["latest_job_status"] == ImportJobStatus.succeeded.value
+    assert imp["downloaded_bytes"] > 0
+    assert imp["project_id"] is not None
+    assert imp["experiment_id"] is not None
+    assert imp["document_id"] is not None
+
+    metadata = json.loads(imp["metadata_json"])
+    assert metadata["accession"] == "GSE100001"
+    assert metadata["organism"] == "Rattus"
+    assert metadata["title"].startswith("mRNA expression profiling")
+
+    document = session.get(Document, uuid.UUID(imp["document_id"]))
+    assert document is not None
+    assert document.source_repo == ExternalRepoType.geo
+    assert document.source_id == "GSE100001"
+    assert document.source_url is not None and document.source_url.startswith(
+        "https://ftp.ncbi.nlm.nih.gov/"
+    )
+    assert document.sha256 and len(document.sha256) == 64
+    assert document.size_bytes == imp["downloaded_bytes"]
+
+    samples = session.exec(
+        select(Sample).where(Sample.experiment_id == uuid.UUID(imp["experiment_id"]))
+    ).all()
+    assert len(samples) == 6
+    assert samples[0].name.startswith("GSM")
+
+    jobs = client.get(f"/api/v1/imports/{created['id']}/jobs", headers=headers).json()
+    assert jobs["count"] == 1
+    assert jobs["data"][0]["status"] == ImportJobStatus.succeeded.value
+
+
+def test_post_import_targets_existing_experiment(
+    upload_env, geo_mock_client, client, session
+):
+    headers = _user(client, session)
+    project_id, experiment_id = _make_experiment(client, headers)
+    created = client.post(
+        "/api/v1/imports/",
+        params={
+            "repo": "geo",
+            "accession": "GSE100001",
+            "project_id": project_id,
+            "experiment_id": experiment_id,
+        },
+        headers=headers,
+    ).json()
+
+    imp = _get_import(client, headers, created["id"])
+    assert imp["status"] == RepositoryImportStatus.succeeded.value
+    assert imp["project_id"] == project_id
+    assert imp["experiment_id"] == experiment_id
+
+    samples = session.exec(
+        select(Sample).where(Sample.experiment_id == uuid.UUID(experiment_id))
+    ).all()
+    assert len(samples) == 6
+
+    from app.models import Project
+
+    owned_projects = session.exec(
+        select(Project).where(Project.user_id == uuid.UUID(created["owner_id"]))
+    ).all()
+    assert len(owned_projects) == 1, "no auto-created project expected"
+
+
+def test_post_import_failure_records_last_error(
+    upload_env, client, session, monkeypatch
+):
+    """A fetch that cannot produce a processed file lands in `failed` with an
+    actionable message on both job and import rows."""
+    headers = _user(client, session)
+    matrix_bytes = gzip.compress(MATRIX_FIXTURE.read_bytes())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url.path)
+        if "/matrix/" in url:
+            return httpx.Response(200, content=matrix_bytes)
+        return httpx.Response(404)
+
+    mock_client = geo.GeoClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(geo, "GeoClient", lambda: mock_client)
+
+    created = client.post(
+        "/api/v1/imports/",
+        params={"repo": "geo", "accession": "GSE100001"},
+        headers=headers,
+    ).json()
+
+    imp = _get_import(client, headers, created["id"])
+    assert imp["status"] == RepositoryImportStatus.failed.value
+    assert imp["latest_job_status"] == ImportJobStatus.failed.value
+    assert imp["last_error"] is not None and imp["last_error"].strip()
+    assert imp["document_id"] is None
+    # the partially-mapped hierarchy persists (honest partial state), but no
+    # document was produced:
+    assert imp["project_id"] is not None
+
+
+def test_invalid_accession_fails_without_network(
+    upload_env, client, session, monkeypatch
+):
+    """Accession validation fails the run before any HTTP request is made."""
+
+    def factory() -> geo.GeoClient:
+        raise AssertionError("no network client may be constructed")
+
+    monkeypatch.setattr(geo, "GeoClient", factory)
+    headers = _user(client, session)
+    created = client.post(
+        "/api/v1/imports/",
+        params={"repo": "geo", "accession": "not-a-gse"},
+        headers=headers,
+    ).json()
+    imp = _get_import(client, headers, created["id"])
+    assert imp["status"] == RepositoryImportStatus.failed.value
+    assert "Invalid GEO accession" in (imp["last_error"] or "")
+
+
+def test_non_geo_repo_returns_422(upload_env, client, session):
+    headers = _user(client, session)
+    response = client.post(
+        "/api/v1/imports/",
+        params={"repo": "ena", "accession": "ERR123456"},
+        headers=headers,
+    )
+    assert response.status_code == 422
+    assert "not yet supported" in response.json()["detail"]
+
+    unknown = client.post(
+        "/api/v1/imports/",
+        params={"repo": "zenodo", "accession": "X"},
+        headers=headers,
+    )
+    assert unknown.status_code == 422

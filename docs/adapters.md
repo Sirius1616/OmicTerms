@@ -99,3 +99,36 @@ verbatim in `raw`.
 the rule trace in `evidence`. Registering a new adapter is one
 `register_adapter(...)` call — no core code changes (AC4 tests in
 `tests/unit/test_adapters.py`).
+
+## 4. Public repository import execution (Story 66)
+
+Public data enters through `POST /api/v1/imports/` — one repository, one
+accession, an optional owned project/experiment target. Only **GEO is
+executable today**; ena/sra/pride are accepted values in the data model but
+the endpoint answers `422 "planned but not yet supported"` — the registry's
+honest-status rule applies to imports too.
+
+Flow (mirrors the analysis-run pattern from Story 22/25):
+
+1. the route validates repo/accession/ownership, creates the
+   `RepositoryImport` record plus its first pending `ImportJob`, and
+   schedules `_execute_queued_import` via BackgroundTasks (in-process,
+   own `Session(crud.engine)`);
+2. `app/integration/repositories/geo.py::execute_geo_import` claims the job
+   (CAS on pending), fetches the series matrix and one processed
+   supplementary file over HTTPS from `ftp.ncbi.nlm.nih.gov` with a local
+   rate cap (3 req/s), 30 s connect / 120 s read timeouts, and a size cap
+   of `min(UPLOAD_MAX_SIZE, 20 MB)`;
+3. the series is mapped into Project → Experiment → Samples (GSM accessions
+   become sample names; a chosen experiment is reused, otherwise the
+   project is auto-created), the file is stored with its sha256, and the
+   resolved `project_id` / `experiment_id` / `document_id` are written back
+   onto the import record;
+4. provenance records `import.origin` plus a `import.succeeded` /
+   `import.failed` event; failures set the job's `last_error` and the
+   import lands in an honest terminal state (`failed`), never left pending.
+
+Nothing is invented: series metadata is stored verbatim in
+`metadata_json`, the fetched file is data with provenance (not a finding),
+and unit tests run against recorded real-response fixtures (pilot
+GSE100001). The live path is gated behind `OMICTERMS_LIVE_GEO=1`.

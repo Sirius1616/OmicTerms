@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from sqlmodel import Session, col, select
 
 from app import crud
 from app.api.deps import CurrentUser, SessionDep
+from app.core.config import settings
 from app.models import (
+    ExternalRepoType,
     ImportJob,
     ImportJobPublic,
     ImportJobsPublic,
@@ -20,6 +22,7 @@ from app.services import import_jobs as import_jobs_service
 router = APIRouter(prefix="/imports", tags=["imports"])
 
 _REPO_TYPES = {"geo", "ena", "sra", "pride"}
+_EXECUTABLE_REPOS = {"geo"}
 
 
 def _owned_project_or_none(session: Session, user_id: uuid.UUID, project_id: uuid.UUID | None) -> uuid.UUID | None:
@@ -42,10 +45,66 @@ def _owned_experiment_or_none(
     return experiment_id
 
 
+def _public_with_job(session: Session, imp: RepositoryImport) -> RepositoryImportPublic:
+    """Public shape plus the latest job's observable fields (no extra request)."""
+    public = RepositoryImportPublic.model_validate(imp)
+    latest = session.exec(
+        select(ImportJob)
+        .where(ImportJob.import_id == imp.id)
+        .order_by(col(ImportJob.created_at).desc())
+    ).first()
+    if latest is not None:
+        public.latest_job_status = latest.status.value
+        public.downloaded_bytes = latest.downloaded_bytes
+        public.last_error = latest.last_error
+    return public
+
+
+def _execute_queued_import(
+    import_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    accession: str,
+    project_id: uuid.UUID | None,
+    experiment_id: uuid.UUID | None,
+) -> None:
+    """In-process executor: runs after the response, in its own session.
+
+    Mirrors the analysis-run executor: failures are recorded on the job and
+    import rows by the service, so the UI can show honest terminal states.
+    """
+    from app.integration.repositories import geo
+
+    with Session(crud.engine) as session:
+        imp = import_jobs_service.get_import_owned(session, import_id, owner_id)
+        if imp is None:
+            return
+        job = session.exec(
+            select(ImportJob)
+            .where(ImportJob.import_id == imp.id)
+            .order_by(col(ImportJob.created_at).desc())
+        ).first()
+        if job is None:
+            return
+        try:
+            geo.execute_geo_import(
+                session,
+                imp=imp,
+                job=job,
+                owner_id=owner_id,
+                accession=accession,
+                project_id=project_id,
+                experiment_id=experiment_id,
+                upload_dir=settings.UPLOAD_DIR,
+            )
+        except Exception:  # noqa: BLE001 - failures are recorded on the job
+            return
+
+
 @router.post("/", response_model=RepositoryImportPublic)
 def create_import(
     session: SessionDep,
     current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
     repo: str,
     accession: str,
     project_id: uuid.UUID | None = None,
@@ -54,6 +113,11 @@ def create_import(
 ) -> RepositoryImportPublic:
     if repo not in _REPO_TYPES:
         raise HTTPException(status_code=422, detail="Unsupported repository type")
+    if repo not in _EXECUTABLE_REPOS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Repository {repo!r} is planned but not yet supported",
+        )
     if not accession or len(accession) > 256:
         raise HTTPException(status_code=422, detail="Invalid accession")
     owned_project_id = _owned_project_or_none(session, current_user.id, project_id)
@@ -61,13 +125,21 @@ def create_import(
     imp = import_jobs_service.create_import(
         session,
         owner_id=current_user.id,
-        repo=repo,  # type: ignore[arg-type]
+        repo=ExternalRepoType.geo,
         accession=accession,
         project_id=owned_project_id,
         experiment_id=owned_experiment_id,
         query=query,
     )
-    return RepositoryImportPublic.model_validate(imp)
+    background_tasks.add_task(
+        _execute_queued_import,
+        imp.id,
+        current_user.id,
+        accession,
+        owned_project_id,
+        owned_experiment_id,
+    )
+    return _public_with_job(session, imp)
 
 
 @router.get("/", response_model=RepositoryImportsPublic)
@@ -80,7 +152,7 @@ def list_imports(
         .order_by(col(RepositoryImport.created_at).desc())
     ).all()
     return RepositoryImportsPublic(
-        data=[RepositoryImportPublic.model_validate(i) for i in imports],
+        data=[_public_with_job(session, imp) for imp in imports],
         count=len(imports),
     )
 
@@ -92,7 +164,7 @@ def get_import(
     imp = import_jobs_service.get_import_owned(session, id, current_user.id)
     if imp is None:
         raise HTTPException(status_code=404, detail="Import not found")
-    return RepositoryImportPublic.model_validate(imp)
+    return _public_with_job(session, imp)
 
 
 @router.get("/{id}/jobs", response_model=ImportJobsPublic)

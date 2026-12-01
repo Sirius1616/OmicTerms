@@ -1247,6 +1247,7 @@ class RepositoryImport(SQLModel, table=True):
     owner_id: uuid.UUID = Field(foreign_key="user.id", index=True)
     project_id: uuid.UUID | None = Field(default=None, foreign_key="project.id", index=True)
     experiment_id: uuid.UUID | None = Field(default=None, foreign_key="experiment.id", index=True)
+    document_id: uuid.UUID | None = Field(default=None, foreign_key="document.id", index=True)
     repo: ExternalRepoType
     accession: str = Field(max_length=256)
     query: str | None = Field(default=None, max_length=512)
@@ -1259,6 +1260,7 @@ class RepositoryImport(SQLModel, table=True):
     owner: User = Relationship()
     project: Project | None = Relationship()
     experiment: Experiment | None = Relationship()
+    document: Document | None = Relationship()
     import_jobs: list[ImportJob] = Relationship(back_populates="import_")
 
 
@@ -1281,6 +1283,7 @@ class RepositoryImportPublic(SQLModel):
     owner_id: uuid.UUID
     project_id: uuid.UUID | None = None
     experiment_id: uuid.UUID | None = None
+    document_id: uuid.UUID | None = None
     repo: ExternalRepoType
     accession: str
     query: str | None = None
@@ -1289,6 +1292,11 @@ class RepositoryImportPublic(SQLModel):
     provenance_json: str | None = None
     created_at: datetime
     updated_at: datetime
+    # observable fields of the latest job, filled in by the route (computed,
+    # not stored on the import row):
+    latest_job_status: str | None = None
+    downloaded_bytes: int = 0
+    last_error: str | None = None
 
 
 class RepositoryImportsPublic(SQLModel):

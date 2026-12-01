@@ -566,6 +566,7 @@ export type RepositoryImportPublic = {
     owner_id: string;
     project_id?: (string | null);
     experiment_id?: (string | null);
+    document_id?: (string | null);
     repo: ExternalRepoType;
     accession: string;
     query?: (string | null);
@@ -574,6 +575,9 @@ export type RepositoryImportPublic = {
     provenance_json?: (string | null);
     created_at: string;
     updated_at: string;
+    latest_job_status?: (string | null);
+    downloaded_bytes?: number;
+    last_error?: (string | null);
 };
 
 export type RepositoryImportsPublic = {

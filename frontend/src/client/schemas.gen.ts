@@ -2397,6 +2397,18 @@ export const RepositoryImportPublicSchema = {
             ],
             title: 'Experiment Id'
         },
+        document_id: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'uuid'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Document Id'
+        },
         repo: {
             '$ref': '#/components/schemas/ExternalRepoType'
         },
@@ -2449,6 +2461,33 @@ export const RepositoryImportPublicSchema = {
             type: 'string',
             format: 'date-time',
             title: 'Updated At'
+        },
+        latest_job_status: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Latest Job Status'
+        },
+        downloaded_bytes: {
+            type: 'integer',
+            title: 'Downloaded Bytes',
+            default: 0
+        },
+        last_error: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Last Error'
         }
     },
     type: 'object',

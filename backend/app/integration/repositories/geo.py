@@ -31,6 +31,7 @@ from app.models import (
     ImportJob,
     Project,
     ProvenanceActorType,
+    RepositoryImport,
     Sample,
 )
 from app.services import import_jobs as jobsvc
@@ -202,8 +203,34 @@ def _upload_root(upload_dir: str | None) -> Path:
 
 
 def _hierarchy_for(
-    session: Session, owner_id: uuid.UUID, series: GeoSeries, project_id: uuid.UUID | None
+    session: Session,
+    owner_id: uuid.UUID,
+    series: GeoSeries,
+    project_id: uuid.UUID | None,
+    experiment_id: uuid.UUID | None = None,
 ) -> tuple[Project, Experiment]:
+    """Resolve the target Project/Experiment for an import.
+
+    When ``experiment_id`` is given it wins: the owned experiment is reused
+    as-is (its project must be consistent with ``project_id`` when both are
+    provided). Otherwise the experiment is auto-created (inside the owned
+    project when given, else inside a new project named after the accession).
+    """
+    experiment: Experiment | None = None
+    if experiment_id is not None:
+        experiment = session.get(Experiment, experiment_id)
+        if experiment is None:
+            raise GeoImportError("Experiment not found for owner")
+        project_of_experiment = session.get(Project, experiment.project_id)
+        if project_of_experiment is None or project_of_experiment.user_id != owner_id:
+            raise GeoImportError("Experiment not found for owner")
+        if project_id is not None and experiment.project_id != project_id:
+            raise GeoImportError("Experiment does not belong to the given project")
+        target_project = session.get(Project, experiment.project_id)
+        if target_project is None:
+            raise GeoImportError("Experiment project missing")
+        return target_project, experiment
+
     project: Project | None = None
     if project_id is not None:
         statement = (
@@ -254,43 +281,44 @@ def _samples_for(
     return samples
 
 
-def import_geo_series(
+def execute_geo_import(
     session: Session,
     *,
+    imp: RepositoryImport,
+    job: ImportJob,
     owner_id: uuid.UUID,
     accession: str,
     project_id: uuid.UUID | None = None,
+    experiment_id: uuid.UUID | None = None,
     http: GeoClient | None = None,
     upload_dir: str | None = None,
     max_bytes: int | None = None,
 ) -> Document:
-    """Import a public GEO series into OmicTerms.
+    """Run one pending import job to completion (Story 66).
 
+    The caller has already created the RepositoryImport record and its first
+    ImportJob (the route does so before scheduling this in-process executor).
     Fetches the series matrix and one processed supplementary file, stores the
     metadata in RepositoryImport.metadata_json, maps the series into the
     Project -> Experiment -> Sample hierarchy, records the file as a Document
-    with checksum and repository origin, and completes the ImportJob.
+    with checksum and repository origin, writes the resolved ids back onto the
+    import record, and completes the ImportJob.
     """
     if not _ACCESSION_RE.match(accession or ""):
+        # fail the job honestly instead of leaving it pending forever
+        jobsvc.claim_job(session, job.id)
+        jobsvc.fail_job(session, job.id, "Invalid GEO accession")
         raise GeoImportError("Invalid GEO accession")
+    claimed = jobsvc.claim_job(session, job.id)
+    if claimed is None:
+        raise GeoImportError("Import job cannot be claimed")
+
     client = http or GeoClient()
     cap = (
         max_bytes
         if max_bytes is not None
         else min(settings.UPLOAD_MAX_SIZE, 20 * 1024 * 1024)
     )
-
-    imp = jobsvc.create_import(
-        session, owner_id=owner_id, repo=ExternalRepoType.geo, accession=accession
-    )
-    job = session.exec(
-        select(ImportJob).where(ImportJob.import_id == imp.id)
-    ).first()
-    if job is None:
-        raise GeoImportError("Import job missing")
-    claimed = jobsvc.claim_job(session, job.id)
-    if claimed is None:
-        raise GeoImportError("Import job cannot be claimed")
 
     imported_project_id: uuid.UUID | None = project_id
     try:
@@ -325,11 +353,15 @@ def import_geo_series(
         session.add(imp)
         session.commit()
 
-        _, experiment = _hierarchy_for(session, owner_id, series, project_id)
+        _, experiment = _hierarchy_for(
+            session, owner_id, series, project_id, experiment_id
+        )
         imported_project_id = experiment.project_id
         samples = _samples_for(session, experiment, series)
         if not samples:
             raise GeoImportError("No samples mapped")
+        imp.project_id = experiment.project_id
+        imp.experiment_id = experiment.id
 
         processed_url = select_processed_file(series)
         if processed_url is None:
@@ -353,6 +385,8 @@ def import_geo_series(
             fetched_at=datetime.now(UTC),
         )
         session.add(document)
+        session.flush()
+        imp.document_id = document.id
         imp.provenance_json = json.dumps(
             {
                 "type": "import.origin",
@@ -417,3 +451,43 @@ def import_geo_series(
                 payload={"import_id": str(imp.id), "error": f"HTTP error: {exc}"[:500]},
             )
         raise GeoImportError(f"HTTP error: {exc}") from exc
+
+
+def import_geo_series(
+    session: Session,
+    *,
+    owner_id: uuid.UUID,
+    accession: str,
+    project_id: uuid.UUID | None = None,
+    experiment_id: uuid.UUID | None = None,
+    http: GeoClient | None = None,
+    upload_dir: str | None = None,
+    max_bytes: int | None = None,
+) -> Document:
+    """Convenience wrapper: create the import record + first job, then execute.
+
+    The API route creates the record itself and schedules `execute_geo_import`
+    in the background; this wrapper exists for direct service use and tests.
+    """
+    if not _ACCESSION_RE.match(accession or ""):
+        raise GeoImportError("Invalid GEO accession")
+    imp = jobsvc.create_import(
+        session, owner_id=owner_id, repo=ExternalRepoType.geo, accession=accession
+    )
+    job = session.exec(
+        select(ImportJob).where(ImportJob.import_id == imp.id)
+    ).first()
+    if job is None:
+        raise GeoImportError("Import job missing")
+    return execute_geo_import(
+        session,
+        imp=imp,
+        job=job,
+        owner_id=owner_id,
+        accession=accession,
+        project_id=project_id,
+        experiment_id=experiment_id,
+        http=http,
+        upload_dir=upload_dir,
+        max_bytes=max_bytes,
+    )

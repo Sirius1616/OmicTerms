@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { PageHeader } from "@/components/Common/PageHeader"
 import CompatibilityTab from "@/components/Integrations/CompatibilityTab"
+import ImportTab from "@/components/Integrations/ImportTab"
 import RegistryTab from "@/components/Integrations/RegistryTab"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
@@ -27,12 +28,18 @@ function Integrations() {
           >
             Compatibility
           </TabsTrigger>
+          <TabsTrigger value="import" data-testid="integrations-tab-import">
+            Import
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="registry">
           <RegistryTab />
         </TabsContent>
         <TabsContent value="compatibility">
           <CompatibilityTab />
+        </TabsContent>
+        <TabsContent value="import">
+          <ImportTab />
         </TabsContent>
       </Tabs>
     </div>
