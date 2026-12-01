@@ -70,6 +70,38 @@ export type Body_documents_create_document = {
     data_type?: string;
 };
 
+/**
+ * One deterministic finding. The code identifies the check (shared with
+ * the Story 18 catalogue where semantics match); severity and result carry
+ * the outcome.
+ */
+export type CompatibilityCheckPublic = {
+    check: string;
+    code: string;
+    severity: string;
+    result: string;
+    detail: string;
+    remediation?: (string | null);
+    provenance: string;
+};
+
+export type CompatibilityPairReport = {
+    dataset_a_id: string;
+    dataset_a_name: string;
+    dataset_b_id: string;
+    dataset_b_name: string;
+    intended_use?: (string | null);
+    verdict: string;
+    checks?: Array<CompatibilityCheckPublic>;
+};
+
+export type CompatibilityReportsPublic = {
+    experiment_id: string;
+    intended_use?: (string | null);
+    count: number;
+    reports?: Array<CompatibilityPairReport>;
+};
+
 export type CoordinateSystem = '0-based' | '1-based' | 'unknown';
 
 export type DatasetMetadataCreate = {
@@ -699,6 +731,20 @@ export type AuthRecoverPasswordHtmlData = {
 };
 
 export type AuthRecoverPasswordHtmlResponse = (unknown);
+
+export type CompatibilityReadCompatibilityData = {
+    experimentId: string;
+    /**
+     * Recorded in the report as context.
+     */
+    intendedUse?: (string | null);
+    /**
+     * Comma-separated document UUIDs to compare pairwise (2–8, all belonging to this experiment).
+     */
+    targets: string;
+};
+
+export type CompatibilityReadCompatibilityResponse = (CompatibilityReportsPublic);
 
 export type DocumentsCreateDocumentData = {
     formData: Body_documents_create_document;

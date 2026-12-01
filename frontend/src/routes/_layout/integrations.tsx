@@ -1,16 +1,40 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { Plug } from "lucide-react"
-
-import { PlaceholderPage } from "@/components/Common/PlaceholderPage"
+import { PageHeader } from "@/components/Common/PageHeader"
+import CompatibilityTab from "@/components/Integrations/CompatibilityTab"
+import RegistryTab from "@/components/Integrations/RegistryTab"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 export const Route = createFileRoute("/_layout/integrations")({
-  component: () => (
-    <PlaceholderPage
-      icon={Plug}
-      title="Integrations"
-      milestone="M3"
-      description="A registry of analysis tools and formats, with adapters that translate each tool's output into a common internal representation so results can be compared and re-used across your project."
-    />
-  ),
+  component: Integrations,
   head: () => ({ meta: [{ title: "Integrations - OmicTerms" }] }),
 })
+
+function Integrations() {
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Integrations"
+        description="What the platform supports today, what is planned, and whether your datasets can be compared — checked deterministically before you commit to an analysis."
+      />
+      <Tabs defaultValue="registry">
+        <TabsList>
+          <TabsTrigger value="registry" data-testid="integrations-tab-registry">
+            Tools &amp; formats
+          </TabsTrigger>
+          <TabsTrigger
+            value="compatibility"
+            data-testid="integrations-tab-compatibility"
+          >
+            Compatibility
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="registry">
+          <RegistryTab />
+        </TabsContent>
+        <TabsContent value="compatibility">
+          <CompatibilityTab />
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}

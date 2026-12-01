@@ -337,6 +337,137 @@ export const Body_documents_create_documentSchema = {
     title: 'Body_documents-create_document'
 } as const;
 
+export const CompatibilityCheckPublicSchema = {
+    properties: {
+        check: {
+            type: 'string',
+            title: 'Check'
+        },
+        code: {
+            type: 'string',
+            title: 'Code'
+        },
+        severity: {
+            type: 'string',
+            title: 'Severity'
+        },
+        result: {
+            type: 'string',
+            title: 'Result'
+        },
+        detail: {
+            type: 'string',
+            title: 'Detail'
+        },
+        remediation: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Remediation'
+        },
+        provenance: {
+            type: 'string',
+            title: 'Provenance'
+        }
+    },
+    type: 'object',
+    required: ['check', 'code', 'severity', 'result', 'detail', 'provenance'],
+    title: 'CompatibilityCheckPublic',
+    description: `One deterministic finding. The code identifies the check (shared with
+the Story 18 catalogue where semantics match); severity and result carry
+the outcome.`
+} as const;
+
+export const CompatibilityPairReportSchema = {
+    properties: {
+        dataset_a_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Dataset A Id'
+        },
+        dataset_a_name: {
+            type: 'string',
+            title: 'Dataset A Name'
+        },
+        dataset_b_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Dataset B Id'
+        },
+        dataset_b_name: {
+            type: 'string',
+            title: 'Dataset B Name'
+        },
+        intended_use: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Intended Use'
+        },
+        verdict: {
+            type: 'string',
+            title: 'Verdict'
+        },
+        checks: {
+            items: {
+                '$ref': '#/components/schemas/CompatibilityCheckPublic'
+            },
+            type: 'array',
+            title: 'Checks',
+            default: []
+        }
+    },
+    type: 'object',
+    required: ['dataset_a_id', 'dataset_a_name', 'dataset_b_id', 'dataset_b_name', 'verdict'],
+    title: 'CompatibilityPairReport'
+} as const;
+
+export const CompatibilityReportsPublicSchema = {
+    properties: {
+        experiment_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Experiment Id'
+        },
+        intended_use: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Intended Use'
+        },
+        count: {
+            type: 'integer',
+            title: 'Count'
+        },
+        reports: {
+            items: {
+                '$ref': '#/components/schemas/CompatibilityPairReport'
+            },
+            type: 'array',
+            title: 'Reports',
+            default: []
+        }
+    },
+    type: 'object',
+    required: ['experiment_id', 'count'],
+    title: 'CompatibilityReportsPublic'
+} as const;
+
 export const CoordinateSystemSchema = {
     type: 'string',
     enum: ['0-based', '1-based', 'unknown'],

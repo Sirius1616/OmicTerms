@@ -96,12 +96,33 @@ test.describe("Application shell", () => {
   }) => {
     await page.goto("/")
 
+    // Analysis Tools is still a planned section; Integrations grew a real
+    // page in Story 24 and has its own spec.
+    await page
+      .getByRole("link", { name: "Analysis Tools", exact: true })
+      .click()
+
+    await expect(page).toHaveURL(/\/analysis-tools$/)
+    await expect(
+      page.getByRole("heading", { name: "Analysis Tools" }),
+    ).toBeVisible()
+    await expect(page.getByText(/not yet implemented/)).toBeVisible()
+  })
+
+  test("navigating to Integrations shows the real registry and compatibility page", async ({
+    page,
+  }) => {
+    await page.goto("/")
+
     await page.getByRole("link", { name: "Integrations", exact: true }).click()
 
     await expect(page).toHaveURL(/\/integrations$/)
     await expect(
       page.getByRole("heading", { name: "Integrations" }),
     ).toBeVisible()
-    await expect(page.getByText(/not yet implemented/)).toBeVisible()
+    await expect(page.getByTestId("integrations-tab-registry")).toBeVisible()
+    await expect(
+      page.getByTestId("integrations-tab-compatibility"),
+    ).toBeVisible()
   })
 })
