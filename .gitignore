@@ -4,6 +4,7 @@ job-search/
 # Secrets & cookies
 cookies.txt
 *.pem
+frontend/.env
 
 # Saved-page assets (hero reference download)
 OmicTerm_files/
