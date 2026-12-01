@@ -5,8 +5,15 @@
 server {
   listen ${RAILWAY_LISTEN_PORT};
 
+  # Railway private DNS (fd12::10) + variable proxy_pass so nginx re-resolves
+  # the backend on every request instead of caching one IP from startup.
+  # Without this, backend redeploys (new private IP) leave the frontend
+  # proxying to a stale address until the frontend itself is redeployed.
+  resolver ${RAILWAY_DNS_RESOLVER};
+  set $backend_upstream http://${BACKEND_UPSTREAM};
+
   location /api/ {
-    proxy_pass http://${BACKEND_UPSTREAM};
+    proxy_pass $backend_upstream;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;

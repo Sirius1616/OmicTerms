@@ -10,14 +10,16 @@ set -e
 
 LISTEN_PORT="${PORT:-80}"
 BACKEND_UPSTREAM="${BACKEND_UPSTREAM:-backend.railway.internal:8000}"
+RAILWAY_DNS_RESOLVER="${RAILWAY_DNS_RESOLVER:-fd12::10}"
 TEMPLATE_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 export RAILWAY_LISTEN_PORT="$LISTEN_PORT"
 export BACKEND_UPSTREAM="$BACKEND_UPSTREAM"
+export RAILWAY_DNS_RESOLVER="$RAILWAY_DNS_RESOLVER"
 
-# Whitelist only the two placeholders: bare envsubst would also wipe nginx's
+# Whitelist only the placeholders: bare envsubst would also wipe nginx's
 # own runtime variables ($host, $remote_addr, $uri) from the config.
-envsubst '${RAILWAY_LISTEN_PORT} ${BACKEND_UPSTREAM}' \
+envsubst '${RAILWAY_LISTEN_PORT} ${BACKEND_UPSTREAM} ${RAILWAY_DNS_RESOLVER}' \
   < "$TEMPLATE_DIR/nginx-railway.conf.template" \
   > /etc/nginx/conf.d/default.conf
 
