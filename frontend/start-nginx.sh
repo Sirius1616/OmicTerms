@@ -10,7 +10,12 @@ set -e
 
 LISTEN_PORT="${PORT:-80}"
 BACKEND_UPSTREAM="${BACKEND_UPSTREAM:-backend.railway.internal:8000}"
-RAILWAY_DNS_RESOLVER="${RAILWAY_DNS_RESOLVER:-fd12::10}"
+# IPv6 resolvers must be bracketed for nginx's `resolver` directive
+# (it otherwise parses the value as address:port). Override freely with
+# e.g. RAILWAY_DNS_RESOLVER=10.0.0.1 for an IPv4 resolver.
+if [ -z "${RAILWAY_DNS_RESOLVER:-}" ]; then
+  RAILWAY_DNS_RESOLVER="[fd12::10]"
+fi
 TEMPLATE_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 export RAILWAY_LISTEN_PORT="$LISTEN_PORT"
