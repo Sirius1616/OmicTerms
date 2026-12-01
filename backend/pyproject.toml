@@ -24,6 +24,13 @@ dependencies = [
     "pillow>=12.3.0",
     "docx>=0.2.4",
     "python-docx>=1.2.0",
+    # Story 25 — differential expression + PCA. numpy for the array math and
+    # SVD-based PCA (no sklearn); scipy for exact Welch t-test p-values via
+    # the t-distribution survival function — a pure-numpy t CDF would mean
+    # hand-rolling the incomplete beta function, which is exactly the kind
+    # of numerical code that must not be improvised in a science product.
+    "numpy>=2.0.0",
+    "scipy>=1.14.0",
 ]
 
 [dependency-groups]

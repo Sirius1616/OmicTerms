@@ -120,19 +120,21 @@ test("global search: debounce, filtering, navigation, placeholders, keyboard", a
   await dialog.getByRole("textbox").fill("methy")
   await expect(page.getByTestId("search-scope-note")).toBeVisible()
 
-  // --- AC1: debounced — one request lands for the whole burst --------------
-  await page.keyboard.press("r")
-  await expect(dialog).toBeVisible()
-  await page.waitForTimeout(350)
-  const documentSearches = requests.filter((url) =>
-    url.includes("search=methyr"),
-  )
-  expect(documentSearches.length).toBe(1)
-
-  // Documents hit after the burst.
+  // Documents hit once the "methy" query resolves.
   await expect(
     dialog.getByRole("option", { name: seeded.filename }),
   ).toBeVisible()
+
+  // --- AC1: debounced — one request lands for the whole burst --------------
+  // The burst key extends the query to "methyl", which still matches the
+  // seeded filename, so the settled results stay deterministic.
+  await page.keyboard.press("l")
+  await expect(dialog).toBeVisible()
+  await page.waitForTimeout(350)
+  const documentSearches = requests.filter((url) =>
+    url.includes("search=methyl"),
+  )
+  expect(documentSearches.length).toBe(1)
 
   // --- AC2: projects filter client-side ------------------------------------
   await dialog.getByRole("option", { name: /Methylation atlas/ }).isVisible()

@@ -96,15 +96,13 @@ test.describe("Application shell", () => {
   }) => {
     await page.goto("/")
 
-    // Analysis Tools is still a planned section; Integrations grew a real
-    // page in Story 24 and has its own spec.
-    await page
-      .getByRole("link", { name: "Analysis Tools", exact: true })
-      .click()
+    // Reports is still a planned section; Analysis Tools and Integrations
+    // grew real pages (Stories 24/25) with their own specs.
+    await page.getByRole("link", { name: "Reports", exact: true }).click()
 
-    await expect(page).toHaveURL(/\/analysis-tools$/)
+    await expect(page).toHaveURL(/\/reports$/)
     await expect(
-      page.getByRole("heading", { name: "Analysis Tools" }),
+      page.getByRole("heading", { name: "Reports" }),
     ).toBeVisible()
     await expect(page.getByText(/not yet implemented/)).toBeVisible()
   })

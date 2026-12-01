@@ -1,16 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { Wrench } from "lucide-react"
 
-import { PlaceholderPage } from "@/components/Common/PlaceholderPage"
+import AnalysisTools from "@/components/Analysis/AnalysisTools"
+import { PageHeader } from "@/components/Common/PageHeader"
 
 export const Route = createFileRoute("/_layout/analysis-tools")({
   component: () => (
-    <PlaceholderPage
-      icon={Wrench}
-      title="Analysis Tools"
-      milestone="M3"
-      description="Run analyses such as differential expression and PCA against your datasets, with every run recorded as provenance so you can see exactly how a result was produced."
-    />
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Analysis Tools"
+        description="Real compute with recorded provenance: differential expression and PCA over your matrix datasets. Statistics are computed server-side from the stored file bytes, and every run keeps a verifiable input → artifact sha256 chain."
+      />
+      <AnalysisTools />
+    </div>
   ),
   head: () => ({ meta: [{ title: "Analysis Tools - OmicTerms" }] }),
 })

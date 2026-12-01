@@ -191,6 +191,27 @@ class AnalysisRunStatus(str, Enum):
     cancelled = "cancelled"
 
 
+class AnalysisArtifact(SQLModel, table=True):
+    """A computed result, stored content-addressed under uploads/.
+
+    ``sha256`` is the hash of the artifact file itself, so the run's
+    input_refs (document sha256) → artifact sha256 chain is verifiable
+    against the bytes on disk (Story 25 AC 4).
+    """
+
+    __table_args__ = (
+        Index("ix_analysisartifact_run", "run_id", "created_at"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True, index=True)
+    run_id: uuid.UUID = Field(foreign_key="analysisrun.id", index=True)
+    kind: str = Field(max_length=64)
+    sha256: str = Field(max_length=64, index=True)
+    file_url: str = Field(max_length=512)
+    size_bytes: int = Field(default=0)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 class AnalysisRun(SQLModel, table=True):
     """Execution record: what ran, with what, on what, producing what.
 
@@ -271,6 +292,35 @@ class AnalysisRunCreate(SQLModel):
 class AnalysisRunsPublic(SQLModel):
     data: list[AnalysisRunPublic]
     count: int
+
+
+#  ------  ANALYSIS MODULE (Story 25)  --------
+
+
+class AnalysisArtifactPublic(SQLModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    kind: str
+    sha256: str
+    file_url: str
+    size_bytes: int
+    created_at: datetime
+
+
+class AnalysisArtifactsPublic(SQLModel):
+    data: list[AnalysisArtifactPublic]
+    count: int
+
+
+class AnalysisRequest(SQLModel):
+    """Trigger a real computation (DE or PCA) on one expression/methylation
+    matrix document. ``groups`` maps matrix sample columns to group labels;
+    DE requires exactly two labels with ≥3 samples each (guardrail — an
+    under-sized input fails the run with an actionable reason)."""
+
+    type: str = Field(regex="^(de|pca)$", max_length=8)
+    dataset_id: uuid.UUID
+    groups: dict[str, list[str]] = Field(default_factory=dict)
 
 
 #  ------  FINDINGS (Story 30)  --------
