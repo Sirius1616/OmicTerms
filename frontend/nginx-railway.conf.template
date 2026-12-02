@@ -2,6 +2,24 @@
 # Placeholders (envsubst):
 #   ${RAILWAY_LISTEN_PORT}  — port nginx listens on (Railway assigns PORT)
 #   ${BACKEND_UPSTREAM}     — backend host:port on Railway's private network
+
+# Link-preview crawlers (LinkedIn, WhatsApp, Twitter/X, Slack, Telegram,
+# Discord) do not execute JavaScript, so they can never render the SPA.
+# Serve them a pre-rendered static card instead (og-preview.html, shipped
+# in public/ and copied into the image root by Vite).
+map $http_user_agent $is_link_preview_crawler {
+  default 0;
+  ~*linkedinbot 1;
+  ~*facebookexternalhit 1;
+  ~*twitterbot 1;
+  ~*whatsapp 1;
+  ~*slackbot 1;
+  ~*telegrambot 1;
+  ~*discordbot 1;
+  ~*embedly 1;
+  ~*vkshare 1;
+}
+
 server {
   listen ${RAILWAY_LISTEN_PORT};
 
@@ -20,6 +38,15 @@ server {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_read_timeout 300s;
+  }
+
+  location = / {
+    root /usr/share/nginx/html;
+    index index.html index.htm;
+    if ($is_link_preview_crawler) {
+      rewrite ^ /og-preview.html last;
+    }
+    try_files /index.html =404;
   }
 
   location / {
