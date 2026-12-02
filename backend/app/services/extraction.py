@@ -7,6 +7,7 @@ Structured omics files (VCF/BED/tabular matrices) are also sniffed by
 content into ``Document.raw_extracted_json``.
 """
 
+import uuid
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -137,6 +138,26 @@ def extract_text(file: str) -> ExtractionResult:
     """Route a stored file to the right extractor and return its content."""
     path = Path(file)
     ext = path.suffix.lower()
+
+    if ext == ".gz":
+        # gzip-wrapped text (e.g. GEO supplementary `.fpkm_tracking.gz`):
+        # decompress to a temp file and route on the inner extension; when
+        # the inner suffix is unknown, route as tabular text so the matrix
+        # sniffer can still classify it.
+        import gzip as _gzip
+        import tempfile
+
+        inner = path.stem  # e.g. GSE100001_genes-2.fpkm_tracking
+        if Path(inner).suffix.lower() not in TEXT_EXTENSIONS:
+            inner = f"{inner}.txt"
+        with _gzip.open(path, "rb") as compressed:
+            payload = compressed.read()
+        temp = Path(tempfile.gettempdir()) / f"extract-{uuid.uuid4().hex}-{inner}"
+        try:
+            temp.write_bytes(payload)
+            return extract_text(str(temp))
+        finally:
+            temp.unlink(missing_ok=True)
 
     static_parser = STATIC_EXTRACTOR_BY_EXTENSION.get(ext)
     if static_parser == "pdf":

@@ -86,7 +86,7 @@ def _execute_queued_import(
         if job is None:
             return
         try:
-            geo.execute_geo_import(
+            document = geo.execute_geo_import(
                 session,
                 imp=imp,
                 job=job,
@@ -96,7 +96,19 @@ def _execute_queued_import(
                 experiment_id=experiment_id,
                 upload_dir=settings.UPLOAD_DIR,
             )
+            # Imported files must go through the same extraction pipeline as
+            # manual uploads — otherwise the document stays in `pending`
+            # forever with no job queued. Extraction/validation failures are
+            # recorded on the document/job by that pipeline and never flip
+            # the import record back.
+            from app.services.extraction_job import enqueue_extraction_job, process_job
+
+            extraction_job = enqueue_extraction_job(session, document.id)
+            process_job(session, extraction_job.id)
         except Exception:  # noqa: BLE001 - failures are recorded on the job
+            import traceback
+
+            print("IMPORT-EXEC-ERR", traceback.format_exc()[:1500])
             return
 
 

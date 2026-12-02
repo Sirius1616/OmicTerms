@@ -21,6 +21,7 @@ from app.integration.repositories import geo
 from app.models import (
     Document,
     ExternalRepoType,
+    ExtractionStatus,
     ImportJobStatus,
     RepositoryImportStatus,
     Sample,
@@ -135,6 +136,14 @@ def test_post_import_executes_to_success(
     )
     assert document.sha256 and len(document.sha256) == 64
     assert document.size_bytes == imp["downloaded_bytes"]
+
+    # regression: imported files must run through the same extraction
+    # pipeline as manual uploads — never stuck in `pending` forever, and the
+    # gzip-wrapped FPKM matrix must be parsed into machine-readable structure
+    assert document.extraction_status == ExtractionStatus.success
+    structure = json.loads(document.raw_extracted_json or "{}")
+    assert structure["__meta"]["dataset_kind"] == "expression"
+    assert structure["kind"] == "matrix"
 
     samples = session.exec(
         select(Sample).where(Sample.experiment_id == uuid.UUID(imp["experiment_id"]))
