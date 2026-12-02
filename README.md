@@ -4,7 +4,7 @@
 
 **Your genome, explained in plain English.**
 
-OmicTerms is a multi-omics research workspace that takes the files real science produces — variant calls, expression matrices, methylation tables, peak calls — and makes them readable, checkable, and connected. Every dataset keeps its provenance, every claim must cite its evidence, and nothing is presented as validated unless a deterministic check says so.
+OmicTerms is a multi-omics research workspace that takes the files real science produces — variant calls, expression matrices, methylation tables, peak calls — and makes them readable, checkable, connected, and computable. Every dataset keeps its provenance, every claim must cite its evidence, every number comes from a deterministic run you can audit, and nothing is presented as validated unless a deterministic check says so.
 
 Built to support research into **epigenomic drift** — how the genome's regulatory state shifts over time in cancer and neurodegeneration.
 
@@ -18,21 +18,31 @@ Whole-genome sequencing now costs less than a nice dinner, and epigenomics can s
 
 ## What OmicTerms does today
 
-The workspace is real end to end: raw upload → extraction → validation → findings → evidence graph.
+The workspace is real end to end: raw upload or public import → extraction → validation → compatibility pre-flight → analysis → findings → evidence graph.
 
 ### Data & workspace
 
 - **Full authentication** — registration, JWT login, profile management, password reset via email, admin user management; every resource is ownership-checked (cross-user access returns 404, never leaks existence)
 - **Research hierarchy** — Project → Experiment → Sample → Document with cascade deletes and a full project-tree endpoint
 - **Document upload with real integrity checks** — magic-byte sniffing (PDF/PNG/JPEG/ZIP), a 10 MiB size cap, and SHA-256 checksums computed at upload, so a renamed `bomb.exe` cannot masquerade as a PDF and every dataset stays verifiable later
-- **Extraction pipeline** — PDF (`pypdf`), OCR (`pytesseract`), DOCX, EML, and structured omics text, running as durable background jobs with retries and admin job statistics
+- **Extraction pipeline** — PDF (`pypdf`), OCR (`pytesseract`), DOCX, EML, structured omics text, and **gzip-wrapped tabular data** (e.g. GEO supplementary files), running as durable background jobs with retries, stale-job recovery, and admin job statistics; gzip files route by their inner extension so FPKM/count matrices parse as machine-readable structures, not garbage text
+- **Public repository import** — a live-verified **GEO adapter** driven from the **Integrations → Import** tab: paste an accession (client-side `GSE\d+` validation), optionally target an existing project/experiment, and the server fetches the series matrix and one processed file over HTTPS with a rate cap, size cap, and checksums; the file runs the *same* extraction pipeline as manual uploads, and the import record deep-links to the resulting document. Failures land in honest terminal states with actionable errors — never an eternal spinner. Non-GEO repos (ENA/SRA/PRIDE) return `422 not yet supported` rather than faking a queue ([import execution flow](docs/adapters.md))
 
 ### Trust & validation
 
 - **Validation engine** — per-format validators for VCF, BED, and expression/methylation matrices, plus cross-file checks at experiment scope (assembly mismatch, sample-name conflicts). Results are versioned history: revalidating appends runs, never rewrites them ([issue code catalogue](docs/validation-codes.md))
 - **Dataset metadata** — genome assembly, coordinate system, source tool; declared metadata unlocks assembly-dependent checks
 - **Format validators scoped by type** — a VCF is never judged by the BED validator; files with a known type never trip another format's heuristics
+- **Dataset compatibility pre-flight** — a deterministic pairwise checker (10-row data-type matrix) that says whether two documents can be combined *before* you compute: assembly aliases (hg19 ≙ GRCh37), coordinate checks, identifier-namespace matching from extraction previews, sample overlap, and prior cross-validation findings — each incompatible pair ships with a concrete remediation ([rule table](docs/compatibility-rules.md))
 - **Tool & format registry** — a queryable source of truth for what is `supported` (CI-checked against the actual extraction pipeline) versus `planned` — visible promises that never fake capabilities
+
+### Analysis (deterministic compute)
+
+- **Differential expression** — Welch's t-test (unequal variances) + Benjamini-Hochberg FDR, verified against hand-computed examples; `log2fc = log2((mean_b+1)/(mean_a+1))` with the pseudocount policy documented
+- **PCA (SVD)** — feature-centred singular value decomposition with explained-variance ratios; no sklearn, no pandas
+- **Honest guardrails** — matrix parse caps (100 samples / 20 000 features), NaN and zero-variance exclusion policies reported in the run summary, and under-sized inputs fail with the *reason*, not a crash
+- **Artifact provenance** — results are content-addressed and sha256-chained (input document sha256 → artifact sha256), downloadable and verifiable client-side; runs execute in-process through the same compare-and-set lifecycle as extraction
+- **Analysis Tools UI** — pick experiment → type → matrix document → groups JSON; live runs table with status polling, top-ranked results table, PCA coordinates, and artifact checksums
 
 ### Claims & evidence
 
@@ -41,18 +51,22 @@ The workspace is real end to end: raw upload → extraction → validation → f
 - **Append-only provenance log** — every meaningful mutation is journaled with request-id correlation and surfaced as activity timelines on the dashboard and project pages
 - **Analysis run records** — the provenance backbone for compute: tool identity and SHA-256 input/output references, with a compare-and-set status lifecycle
 
-### Import & search
+### Search & everyday UX
 
-- **Public repository import** — a live-verified **GEO adapter** that fetches a series, rate-caps requests, checksums what arrives, and lands it directly in your hierarchy (ENA/SRA/PRIDE are registered as planned, not faked)
 - **Global search** — debounced server-side document search plus client-side project filtering from any authenticated page
+- **Integrations hub** — one page for the registry (supported vs planned), the compatibility pre-flight, and repository imports
 - **Notifications & contextual help** — session-scoped upload notifications and per-route help topics; no fake system notifications, ever
+- **Link previews** — Open Graph/Twitter card tags and a branded 1200×630 image, so shared links render properly on LinkedIn and WhatsApp
 
-### In progress
+---
+
+## In progress
 
 Tracked as [GitHub issues](https://github.com/Sirius1616/OmicTerms/issues):
 
-- Statistical analysis module (differential expression, PCA) and the compatibility checker that pre-flights whether datasets can be combined
-- Reports — structured, evidence-cited documents with export
+- Visualization layer — server-generated plots and interactive charts over analysis results
+- Variant annotation track — QC, ClinVar, mutation signatures, VEP-lite protein consequences
+- Reports — structured, evidence-cited documents with deterministic consistency gates and export
 - AI explanation and Q&A layer — the UI surface exists; the backend service is not wired yet
 - OmicTerms Academy — a guided learning area
 - Public-data adapters beyond GEO (ENA, SRA, PRIDE)
@@ -64,20 +78,21 @@ Tracked as [GitHub issues](https://github.com/Sirius1616/OmicTerms/issues):
 ```
 ┌────────────────────────────────────────────────────────────┐
 │  Frontend (nginx + React SPA)                              │
-│  TanStack Router/Query · Tailwind v4 · @xyflow/react        │
-│  semantic design tokens · colour-literal CI rule            │
+│  TanStack Router/Query · Tailwind v4 · @xyflow/react       │
+│  semantic design tokens · colour-literal CI rule           │
 └──────────────/api (relative, same-origin) ─────────────────┘
                           │
 ┌────────────────────────────────────────────────────────────┐
-│  Backend (FastAPI)                                          │
-│  auth · hierarchy · documents · extraction jobs             │
-│  validation engine · findings · provenance log              │
-│  evidence graph · analysis-run records · registry           │
-│  GEO import adapter · deterministic claim checks            │
+│  Backend (FastAPI)                                         │
+│  auth · hierarchy · documents · extraction jobs            │
+│  validation engine · findings · provenance log             │
+│  evidence graph · analysis (Welch/BH/PCA) · artifacts      │
+│  compatibility checker · registry · GEO import adapter     │
+│  deterministic claim checks                                │
 └────────────────────── SQLModel ────────────────────────────┘
                           │
 ┌────────────────────────────────────────────────────────────┐
-│  PostgreSQL (13 migrations, forward + downgrade tested)     │
+│  PostgreSQL (16 migrations, forward + downgrade tested)    │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -86,7 +101,7 @@ Tracked as [GitHub issues](https://github.com/Sirius1616/OmicTerms/issues):
 - Python 3.14, FastAPI, SQLModel, Alembic, PostgreSQL (`psycopg`)
 - Pydantic Settings (supports a single Railway-style `DATABASE_URL` or discrete fields), PyJWT, Argon2/Bcrypt via `pwdlib`
 - Email delivery via the `emails` library with Jinja2 templates; Sentry for error tracking
-- `pypdf`, `pytesseract`/Pillow, `python-docx` for extraction; stdlib-only omics sniffers behind an adapter interface ([mapping table](docs/adapters.md))
+- `pypdf`, `pytesseract`/Pillow, `python-docx` for extraction; stdlib-only omics sniffers behind an adapter interface ([mapping table](docs/adapters.md)); `numpy`/`scipy` for the statistics the app actually runs (exact Welch p-values, SVD) ([import execution flow](docs/adapters.md))
 - pytest (unit + integration suites), ruff, mypy
 
 **Frontend** (`frontend/`)
@@ -98,7 +113,7 @@ Tracked as [GitHub issues](https://github.com/Sirius1616/OmicTerms/issues):
 
 **Infrastructure**
 
-- Docker Compose for local runs; Railway-ready (three services from one repo — [deployment guide](docs/deploy-railway.md))
+- Docker Compose for local runs; Railway-ready (three services from one repo — [deployment guide](docs/deploy-railway.md)); live at [omicterms.online](https://omicterms.online)
 - CI on every push/PR: frontend (Biome + tsc + build), a colour-literal rule, backend (ruff + mypy + tests against Postgres + migration up/down/up check)
 
 ---
@@ -180,7 +195,7 @@ Railway is the current target: three services from this one repo (Postgres plugi
 ```bash
 # backend: unit + integration suites, then coverage report
 cd backend
-uv run pytest -m unit        # 22 tests, no database needed
+uv run pytest -m unit        # 77 tests, no database needed
 bash scripts/test.sh         # full suite + coverage (94%+)
 
 # frontend: end-to-end journeys against dev servers
@@ -188,7 +203,7 @@ cd frontend
 npx playwright test --workers=1
 ```
 
-The backend suite covers auth, ownership walks, upload integrity, the validation engine, findings lifecycle rules, provenance, the evidence graph, and the registry truth-check. The frontend suite drives the real UI: auth flows, document journeys, findings publish/retract, the evidence map (including a 500-node render-budget test), search, and notifications.
+The backend suite covers auth, ownership walks, upload integrity, the validation engine, findings lifecycle rules, provenance, the evidence graph, the registry truth-check, the compatibility checker, the analysis service (including a hand-computed Benjamini-Hochberg example and planted-difference determinism), and the GEO import executor (route-level tests run against recorded real-response fixtures; a gated live test, `OMICTERMS_LIVE_GEO=1`, exercises the real NCBI endpoint). The frontend suite drives the real UI: auth flows, document journeys, findings publish/retract, the evidence map (including a 500-node render-budget test), search, integrations (registry, compatibility, GEO import), analysis runs, and notifications.
 
 ---
 
@@ -199,12 +214,13 @@ backend/
   app/
     api/routes/          # login, users, projects, experiments, samples,
                          # documents, validations, findings, evidence, runs,
-                         # registry, imports, jobs, private, utils
+                         # compatibility, registry, imports, jobs, private,
+                         # utils
     core/                # config (DATABASE_URL aware), database, security
     models.py            # SQLModel tables + request/response schemas
     services/            # extraction, classification, validation,
-                         # findings, provenance, evidence graph, registry seed,
-                         # import jobs, runs
+                         # compatibility, analysis, findings, provenance,
+                         # evidence graph, registry seed, import jobs, runs
     integration/         # adapter interface (Story 21) + GEO repository
     validation/          # validator registry: VCF, BED, matrix, cross-file
     crud.py
@@ -214,17 +230,20 @@ backend/
 frontend/
   src/
     routes/              # file-based router: dashboard, documents, projects,
-                         # findings, evidence, academy, admin, settings
-    components/          # evidence map, findings UI, provenance timeline,
-                         # documents, dashboard panels, scientific glyphs
+                         # findings, evidence, analysis-tools, integrations,
+                         # academy, admin, settings
+    components/          # evidence map, analysis tools, integrations tabs,
+                         # findings UI, provenance timeline, documents,
+                         # dashboard panels, scientific glyphs
     services/            # typed API wrappers
     client/              # generated API client
   tests/                 # Playwright journeys (auth, documents, findings,
-                         # search, evidence, notifications)
+                         # search, evidence, integrations, analysis)
   nginx-railway.conf.template + start-nginx.sh   # Railway entrypoint
 docs/
   validation-codes.md    # every validation issue code
-  adapters.md            # registry + adapter mapping table
+  adapters.md            # registry + adapter mapping table + import execution
+  compatibility-rules.md # the deterministic dataset compatibility rule table
   deploy-railway.md      # step-by-step Railway deployment
   contributing.md        # CI quality-gate reference
   design-tokens.md       # frontend token reference
@@ -238,7 +257,7 @@ docs/
 | Document | Contents |
 | --- | --- |
 | [`docs/validation-codes.md`](docs/validation-codes.md) | every issue code the validation engine can emit |
-| [`docs/adapters.md`](docs/adapters.md) | tool/format registry semantics and the adapter mapping table |
+| [`docs/adapters.md`](docs/adapters.md) | tool/format registry semantics, the adapter mapping table, and the public-import execution flow |
 | [`docs/compatibility-rules.md`](docs/compatibility-rules.md) | the deterministic dataset compatibility rule table |
 | [`docs/deploy-railway.md`](docs/deploy-railway.md) | full Railway deployment walkthrough |
 | [`docs/contributing.md`](docs/contributing.md) | CI quality gates and how to run them locally |
