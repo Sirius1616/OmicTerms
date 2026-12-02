@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends
 from pydantic import EmailStr
+from sqlalchemy import update
 from sqlmodel import Session, col, create_engine, delete, select
 
 from app.core.config import settings
@@ -17,6 +18,7 @@ from app.models import (
     ExtractionJob,
     Message,
     Project,
+    RepositoryImport,
     Sample,
     User,
     UserCreate,
@@ -159,6 +161,11 @@ def get_doc_owned_by(session: Session, user_id: uuid.UUID, doc: Document) -> boo
 def delete_documents(session: Session, document_ids: list[uuid.UUID]) -> None:
     if not document_ids:
         return
+    session.exec(
+        update(RepositoryImport)
+        .where(col(RepositoryImport.document_id).in_(document_ids))
+        .values(document_id=None)
+    )
     conversation_ids = session.exec(
         select(Conversation.id).where(col(Conversation.document_id).in_(document_ids))
     ).all()

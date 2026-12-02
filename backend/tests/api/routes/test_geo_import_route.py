@@ -259,3 +259,28 @@ def test_non_geo_repo_returns_422(upload_env, client, session):
         headers=headers,
     )
     assert unknown.status_code == 422
+
+
+def test_delete_imported_document_clears_import_link(
+    upload_env, geo_mock_client, client, session
+):
+    """Regression: the RepositoryImport.document_id FK must not block
+    document deletion — deleting an imported file succeeds and the import
+    record keeps its history with the link cleared."""
+    headers = _user(client, session)
+    created = client.post(
+        "/api/v1/imports/",
+        params={"repo": "geo", "accession": "GSE100001"},
+        headers=headers,
+    ).json()
+    imp = _get_import(client, headers, created["id"])
+    assert imp["document_id"] is not None
+    document_id = imp["document_id"]
+
+    response = client.delete(f"/api/v1/documents/{document_id}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    imp = _get_import(client, headers, created["id"])
+    assert imp["document_id"] is None
+    assert imp["status"] == RepositoryImportStatus.succeeded.value
+    assert session.get(Document, uuid.UUID(document_id)) is None
