@@ -3,7 +3,6 @@ import { Database, Dna, Fingerprint, ShieldCheck } from "lucide-react"
 import { Appearance } from "@/components/Common/Appearance"
 import {
   BaseRain,
-  FlowLane,
   HelixSpinner,
   LabReadout,
   ScanBeam,
@@ -17,29 +16,10 @@ interface AuthLayoutProps {
 }
 
 const CAPABILITIES = [
-  {
-    icon: Database,
-    title: "Research Data Management",
-    description:
-      "Projects, samples, and experiments in one traceable hierarchy.",
-  },
-  {
-    icon: Dna,
-    title: "Genomic Data Validation",
-    description:
-      "Variant calls, coverage, and matrices checked before they enter your workspace.",
-  },
-  {
-    icon: Fingerprint,
-    title: "Scientific Evidence & Provenance",
-    description:
-      "Every result keeps its sources, artifacts, and analysis history.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Secure Research Workspaces",
-    description: "Role-scoped access with auditable data handling.",
-  },
+  { icon: Database, title: "Research Data Management" },
+  { icon: Dna, title: "Genomic Data Validation" },
+  { icon: Fingerprint, title: "Scientific Evidence & Provenance" },
+  { icon: ShieldCheck, title: "Secure Research Workspaces" },
 ] as const
 
 export function AuthLayout({ children }: AuthLayoutProps) {
@@ -70,7 +50,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-border/60 bg-card/70 shadow-lg shadow-primary/5 backdrop-blur-sm">
-            <div className="h-36 px-8 pt-5">
+            <div className="h-44 px-8 pt-5">
               <HeroHelix className="h-full w-full" />
             </div>
             <div className="border-t border-border/50 px-5 py-2.5">
@@ -79,31 +59,10 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             <BaseRain className="h-5 border-t border-border/40" />
           </div>
 
-          <ul className="grid grid-cols-2 gap-3">
-            {CAPABILITIES.map(({ icon: Icon, title, description }) => (
-              <li
-                key={title}
-                className="flex flex-col gap-1.5 rounded-xl border border-border/50 bg-card/50 p-3.5 backdrop-blur-sm"
-              >
-                <span className="flex size-8 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
-                  <Icon aria-hidden="true" className="size-4" />
-                </span>
-                <span className="text-sm font-medium leading-snug">
-                  {title}
-                </span>
-                <span className="text-xs leading-relaxed text-muted-foreground">
-                  {description}
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          <FlowLane className="hidden h-6 xl:block" />
+          <p className="readout relative z-10 text-xs text-muted-foreground">
+            provenance-first · reproducible by design
+          </p>
         </div>
-
-        <p className="readout relative z-10 text-xs text-muted-foreground">
-          provenance-first · reproducible by design
-        </p>
       </aside>
 
       <main className="flex flex-col gap-4 p-6 md:p-10">
@@ -118,6 +77,19 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             {children}
           </div>
         </div>
+        <ul className="hidden lg:grid grid-cols-4 gap-2.5">
+          {CAPABILITIES.map(({ icon: Icon, title }) => (
+            <li
+              key={title}
+              className="flex items-center gap-2 rounded-xl border border-border/50 bg-card/50 px-3 py-2.5 backdrop-blur-sm"
+            >
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
+                <Icon aria-hidden="true" className="size-3.5" />
+              </span>
+              <span className="text-xs font-medium leading-tight">{title}</span>
+            </li>
+          ))}
+        </ul>
         <Footer />
       </main>
     </div>
