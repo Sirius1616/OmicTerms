@@ -126,9 +126,11 @@ class UcscClient:
             raise UcscError("UCSC returned an unexpected response shape")
         if "error" in body:
             raise UcscError(f"UCSC error: {body['error']}")
-        sequence = body.get("sequence")
+        # getData/sequence returns the bases under "dna" (older wrappers
+        # used "sequence"); accept both so the client matches the live API.
+        sequence = body.get("dna") or body.get("sequence")
         if not isinstance(sequence, str):
-            raise UcscError("UCSC response is missing the sequence field")
+            raise UcscError("UCSC response is missing the dna field")
         if len(sequence) != end0 - start0:
             raise UcscError(
                 f"UCSC returned {len(sequence)} bp for a "

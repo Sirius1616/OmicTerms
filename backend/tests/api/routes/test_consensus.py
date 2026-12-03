@@ -69,7 +69,8 @@ def ucsc_mock(monkeypatch):
                 "start": start0,
                 "end": end0,
                 "numBytes": end0 - start0,
-                "sequence": sequence,
+                # the real getData/sequence payload uses "dna"
+                "dna": sequence,
             },
         )
 
@@ -96,7 +97,7 @@ class _StubClient:
         digest = hashlib.sha256(response.content).hexdigest()
         body = json.loads(response.content)
         return (
-            body["sequence"].upper(),
+            body["dna"].upper(),
             str(request.url),
             digest,
         )
