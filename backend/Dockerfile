@@ -9,6 +9,7 @@ RUN uv sync --frozen --no-dev
 ENV PATH="/app/.venv/bin:$PATH"
 COPY app ./app
 COPY alembic.ini ./
+COPY data ./data
 COPY migration ./migration
 COPY scripts ./scripts
 
