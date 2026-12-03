@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     REFERENCE_RATE_INTERVAL_SECONDS: float = 0.5
     REFERENCE_MAX_REGION_BP: int = 50_000
     REFERENCE_CACHE_DIR: str = "uploads/references"
+    # Story 67-A — open annotation snapshots (ClinVar / gnomAD / VEP-lite).
+    # Each source reads one cached, versioned TSV under
+    # ANNOTATION_SNAPSHOT_DIR/<source>/; no live network annotation queries.
+    ANNOTATION_SNAPSHOT_DIR: str = "data/annotations"
+    VARIANT_EVIDENCE_MAX_VARIANTS: int = 500
     ENVIRONMENT: Literal["local", "development", "production"] = "local"
     BACKEND_CORS_ORIGIN: Annotated[list[AnyUrl] | str, BeforeValidator(parse_cors)] = []
     FRONTEND_HOST: str = "http://localhost:5173"
