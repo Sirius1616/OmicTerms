@@ -3,7 +3,7 @@
 import type { CancelablePromise } from './core/CancelablePromise';
 import { OpenAPI } from './core/OpenAPI';
 import { request as __request } from './core/request';
-import type { AuthLoginAccessTokenData, AuthLoginAccessTokenResponse, AuthTestTokenResponse, AuthRecoverPasswordData, AuthRecoverPasswordResponse, AuthResetPasswordData, AuthResetPasswordResponse, AuthRecoverPasswordHtmlData, AuthRecoverPasswordHtmlResponse, CompatibilityReadCompatibilityData, CompatibilityReadCompatibilityResponse, ConsensusCreateConsensusRunData, ConsensusCreateConsensusRunResponse, DocumentsCreateDocumentData, DocumentsCreateDocumentResponse, DocumentsReadDocumentsData, DocumentsReadDocumentsResponse, DocumentsDeleteFileData, DocumentsDeleteFileResponse, DocumentsChangeFilenameData, DocumentsChangeFilenameResponse, DocumentsReadDocData, DocumentsReadDocResponse, DocumentsReadDocumentJobsData, DocumentsReadDocumentJobsResponse, DocumentsGetDocumentMetadataData, DocumentsGetDocumentMetadataResponse, DocumentsPutDocumentMetadataData, DocumentsPutDocumentMetadataResponse, DocumentsValidateDocumentData, DocumentsValidateDocumentResponse, DocumentsListDocumentValidationsData, DocumentsListDocumentValidationsResponse, DocumentsListDocumentCrossValidationsData, DocumentsListDocumentCrossValidationsResponse, DocumentsValidateExperimentCrossData, DocumentsValidateExperimentCrossResponse, DocumentsListExperimentCrossValidationsData, DocumentsListExperimentCrossValidationsResponse, EvidenceReadProjectGraphData, EvidenceReadProjectGraphResponse, EvidenceCreateGraphEdgeData, EvidenceCreateGraphEdgeResponse, EvidenceDeleteGraphEdgeData, EvidenceDeleteGraphEdgeResponse, ExperimentsCreateExperimentData, ExperimentsCreateExperimentResponse, ExperimentsReadProjectExperimentsData, ExperimentsReadProjectExperimentsResponse, ExperimentsReadExperimentData, ExperimentsReadExperimentResponse, ExperimentsUpdateExperimentData, ExperimentsUpdateExperimentResponse, ExperimentsDeleteExperimentData, ExperimentsDeleteExperimentResponse, FindingsCreateFindingData, FindingsCreateFindingResponse, FindingsListProjectFindingsData, FindingsListProjectFindingsResponse, FindingsReadFindingData, FindingsReadFindingResponse, FindingsUpdateFindingData, FindingsUpdateFindingResponse, FindingsDeleteFindingData, FindingsDeleteFindingResponse, FindingsListFindingVersionsData, FindingsListFindingVersionsResponse, FindingsAddFindingEvidenceData, FindingsAddFindingEvidenceResponse, FindingsRemoveFindingEvidenceData, FindingsRemoveFindingEvidenceResponse, FindingsPublishFindingData, FindingsPublishFindingResponse, FindingsRetractFindingData, FindingsRetractFindingResponse, FindingsValidateFindingData, FindingsValidateFindingResponse, ImportsCreateImportData, ImportsCreateImportResponse, ImportsListImportsResponse, ImportsGetImportData, ImportsGetImportResponse, ImportsListImportJobsData, ImportsListImportJobsResponse, JobsReadJobStatsResponse, PrivateCreateUserData, PrivateCreateUserResponse, ProjectsReadProjectsTreeResponse, ProjectsCreateProjectData, ProjectsCreateProjectResponse, ProjectsReadProjectTreeData, ProjectsReadProjectTreeResponse, ProjectsUpdateProjectData, ProjectsUpdateProjectResponse, ProjectsDeleteProjectData, ProjectsDeleteProjectResponse, ProjectsReadProjectEventsData, ProjectsReadProjectEventsResponse, RegistryListToolsData, RegistryListToolsResponse, RegistryListFormatsData, RegistryListFormatsResponse, RunsCreateRunData, RunsCreateRunResponse, RunsListProjectRunsData, RunsListProjectRunsResponse, RunsReadRunData, RunsReadRunResponse, RunsCreateAnalysisData, RunsCreateAnalysisResponse, RunsListRunArtifactsData, RunsListRunArtifactsResponse, RunsDownloadRunArtifactData, RunsDownloadRunArtifactResponse, RunsCancelRunData, RunsCancelRunResponse, SamplesCreateSampleData, SamplesCreateSampleResponse, SamplesReadExperimentSamplesData, SamplesReadExperimentSamplesResponse, SamplesReadSampleData, SamplesReadSampleResponse, SamplesUpdateSampleData, SamplesUpdateSampleResponse, SamplesDeleteSampleData, SamplesDeleteSampleResponse, UploadsReadDocumentData, UploadsReadDocumentResponse, UserCreateUserData, UserCreateUserResponse, UserReadUsersData, UserReadUsersResponse, UserRegisterNewUserData, UserRegisterNewUserResponse, UserReadMeResponse, UserDeleteUserMeResponse, UserUpdateUserMeData, UserUpdateUserMeResponse, UserReadUserByIdData, UserReadUserByIdResponse, UserUpdateUserData, UserUpdateUserResponse, UserDeleteUserData, UserDeleteUserResponse, UserUpdatePasswordData, UserUpdatePasswordResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, ValidationsGetValidationRunData, ValidationsGetValidationRunResponse } from './types.gen';
+import type { AuthLoginAccessTokenData, AuthLoginAccessTokenResponse, AuthTestTokenResponse, AuthRecoverPasswordData, AuthRecoverPasswordResponse, AuthResetPasswordData, AuthResetPasswordResponse, AuthRecoverPasswordHtmlData, AuthRecoverPasswordHtmlResponse, CompatibilityReadCompatibilityData, CompatibilityReadCompatibilityResponse, ConsensusCreateConsensusRunData, ConsensusCreateConsensusRunResponse, DocumentsCreateDocumentData, DocumentsCreateDocumentResponse, DocumentsReadDocumentsData, DocumentsReadDocumentsResponse, DocumentsDeleteFileData, DocumentsDeleteFileResponse, DocumentsChangeFilenameData, DocumentsChangeFilenameResponse, DocumentsReadDocData, DocumentsReadDocResponse, DocumentsReadDocumentJobsData, DocumentsReadDocumentJobsResponse, DocumentsGetDocumentMetadataData, DocumentsGetDocumentMetadataResponse, DocumentsPutDocumentMetadataData, DocumentsPutDocumentMetadataResponse, DocumentsValidateDocumentData, DocumentsValidateDocumentResponse, DocumentsListDocumentValidationsData, DocumentsListDocumentValidationsResponse, DocumentsListDocumentCrossValidationsData, DocumentsListDocumentCrossValidationsResponse, DocumentsValidateExperimentCrossData, DocumentsValidateExperimentCrossResponse, DocumentsListExperimentCrossValidationsData, DocumentsListExperimentCrossValidationsResponse, EvidenceReadProjectGraphData, EvidenceReadProjectGraphResponse, EvidenceCreateGraphEdgeData, EvidenceCreateGraphEdgeResponse, EvidenceDeleteGraphEdgeData, EvidenceDeleteGraphEdgeResponse, ExperimentsCreateExperimentData, ExperimentsCreateExperimentResponse, ExperimentsReadProjectExperimentsData, ExperimentsReadProjectExperimentsResponse, ExperimentsReadExperimentData, ExperimentsReadExperimentResponse, ExperimentsUpdateExperimentData, ExperimentsUpdateExperimentResponse, ExperimentsDeleteExperimentData, ExperimentsDeleteExperimentResponse, FindingsCreateFindingData, FindingsCreateFindingResponse, FindingsListProjectFindingsData, FindingsListProjectFindingsResponse, FindingsReadFindingData, FindingsReadFindingResponse, FindingsUpdateFindingData, FindingsUpdateFindingResponse, FindingsDeleteFindingData, FindingsDeleteFindingResponse, FindingsListFindingVersionsData, FindingsListFindingVersionsResponse, FindingsAddFindingEvidenceData, FindingsAddFindingEvidenceResponse, FindingsRemoveFindingEvidenceData, FindingsRemoveFindingEvidenceResponse, FindingsPublishFindingData, FindingsPublishFindingResponse, FindingsRetractFindingData, FindingsRetractFindingResponse, FindingsValidateFindingData, FindingsValidateFindingResponse, ImportsCreateImportData, ImportsCreateImportResponse, ImportsListImportsResponse, ImportsGetImportData, ImportsGetImportResponse, ImportsListImportJobsData, ImportsListImportJobsResponse, JobsReadJobStatsResponse, PrivateCreateUserData, PrivateCreateUserResponse, ProjectsReadProjectsTreeResponse, ProjectsCreateProjectData, ProjectsCreateProjectResponse, ProjectsReadProjectTreeData, ProjectsReadProjectTreeResponse, ProjectsUpdateProjectData, ProjectsUpdateProjectResponse, ProjectsDeleteProjectData, ProjectsDeleteProjectResponse, ProjectsReadProjectEventsData, ProjectsReadProjectEventsResponse, RegistryListToolsData, RegistryListToolsResponse, RegistryListFormatsData, RegistryListFormatsResponse, RunsCreateRunData, RunsCreateRunResponse, RunsListProjectRunsData, RunsListProjectRunsResponse, RunsReadRunData, RunsReadRunResponse, RunsCreateAnalysisData, RunsCreateAnalysisResponse, RunsListRunArtifactsData, RunsListRunArtifactsResponse, RunsDownloadRunArtifactData, RunsDownloadRunArtifactResponse, RunsCancelRunData, RunsCancelRunResponse, SamplesCreateSampleData, SamplesCreateSampleResponse, SamplesReadExperimentSamplesData, SamplesReadExperimentSamplesResponse, SamplesReadSampleData, SamplesReadSampleResponse, SamplesUpdateSampleData, SamplesUpdateSampleResponse, SamplesDeleteSampleData, SamplesDeleteSampleResponse, UploadsReadDocumentData, UploadsReadDocumentResponse, UserCreateUserData, UserCreateUserResponse, UserReadUsersData, UserReadUsersResponse, UserRegisterNewUserData, UserRegisterNewUserResponse, UserReadMeResponse, UserDeleteUserMeResponse, UserUpdateUserMeData, UserUpdateUserMeResponse, UserReadUserByIdData, UserReadUserByIdResponse, UserUpdateUserData, UserUpdateUserResponse, UserDeleteUserData, UserDeleteUserResponse, UserUpdatePasswordData, UserUpdatePasswordResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, ValidationsGetValidationRunData, ValidationsGetValidationRunResponse, VariantEvidenceCreateVariantDossierRunData, VariantEvidenceCreateVariantDossierRunResponse, VariantEvidenceListVariantDossierRunsData, VariantEvidenceListVariantDossierRunsResponse } from './types.gen';
 
 export class AuthService {
     /**
@@ -1677,6 +1677,50 @@ export class ValidationsService {
             url: '/api/v1/validations/{run_id}',
             path: {
                 run_id: data.runId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class VariantEvidenceService {
+    /**
+     * Create Variant Dossier Run
+     * Queue a variant-evidence dossier for one variants document.
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns AnalysisRunPublic Successful Response
+     * @throws ApiError
+     */
+    public static createVariantDossierRun(data: VariantEvidenceCreateVariantDossierRunData): CancelablePromise<VariantEvidenceCreateVariantDossierRunResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/documents/{document_id}/variant-dossiers',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * List Variant Dossier Runs
+     * The document's variant-evidence dossier runs, newest first.
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns AnalysisRunPublic Successful Response
+     * @throws ApiError
+     */
+    public static listVariantDossierRuns(data: VariantEvidenceListVariantDossierRunsData): CancelablePromise<VariantEvidenceListVariantDossierRunsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}/variant-dossiers',
+            path: {
+                document_id: data.documentId
             },
             errors: {
                 422: 'Validation Error'

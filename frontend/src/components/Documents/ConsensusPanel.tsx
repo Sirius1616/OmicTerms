@@ -270,7 +270,7 @@ export default function ConsensusPanel({
         </Card>
       ) : null}
 
-      {runArtifacts.isPending ? (
+      {runArtifacts.isPending && runId ? (
         <div className="py-6 text-center text-sm text-muted-foreground">
           Loading consensus…
         </div>

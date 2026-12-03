@@ -12,6 +12,7 @@ import {
   CrossValidationBanner,
   ValidationPanel,
 } from "@/components/Documents/ValidationPanel"
+import VariantEvidencePanel from "@/components/Documents/VariantEvidencePanel"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
@@ -117,7 +118,10 @@ function DocumentDetailContent() {
           <DocumentMetadataPanel documentId={document.id} />
           <ExplanationPanel documentId={document.id} />
           {document.data_type === "variants" ? (
-            <ConsensusPanel document={document} />
+            <>
+              <ConsensusPanel document={document} />
+              <VariantEvidencePanel document={document} />
+            </>
           ) : null}
         </div>
         <DocumentChat documentId={document.id} />

@@ -1245,3 +1245,15 @@ export type ValidationsGetValidationRunData = {
 };
 
 export type ValidationsGetValidationRunResponse = (ValidationRunPublic);
+
+export type VariantEvidenceCreateVariantDossierRunData = {
+    documentId: string;
+};
+
+export type VariantEvidenceCreateVariantDossierRunResponse = (AnalysisRunPublic);
+
+export type VariantEvidenceListVariantDossierRunsData = {
+    documentId: string;
+};
+
+export type VariantEvidenceListVariantDossierRunsResponse = (Array<AnalysisRunPublic>);
