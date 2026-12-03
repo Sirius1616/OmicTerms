@@ -124,10 +124,10 @@ export default function GenomicsTrack({
             body="The region is empty — check the requested coordinates."
           />
         ) : (
-          <div
+          <section
             className="overflow-x-auto rounded-lg border border-border/60 bg-muted/30 p-3 font-mono text-xs"
             data-testid="consensus-track"
-            role="group"
+            tabIndex={0}
             aria-label={`${view === "consensus" ? "Consensus" : "Reference"} sequence for ${artifact.params.chrom}, region ${artifact.params.start} to ${artifact.params.end}`}
           >
             {rows.map((row, rowIndex) => (
@@ -156,7 +156,7 @@ export default function GenomicsTrack({
                 </span>
               </div>
             ))}
-          </div>
+          </section>
         )}
 
         <div className="flex items-center justify-between">
