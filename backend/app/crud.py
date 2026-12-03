@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from typing import Annotated
 
 from fastapi import Depends
@@ -16,6 +16,7 @@ from app.models import (
     Experiment,
     Explanation,
     ExtractionJob,
+    ImportJob,
     Message,
     Project,
     RepositoryImport,
@@ -207,7 +208,29 @@ def delete_sample_tree(session: Session, sample: Sample) -> None:
     session.delete(sample)
 
 
+def delete_imports(session: Session, import_ids: Sequence[uuid.UUID]) -> None:
+    """Delete repository-import records together with their job rows.
+
+    ``RepositoryImport.experiment_id``/``project_id`` are real foreign keys, so
+    an experiment (or project) with imports cannot be deleted while the import
+    rows still reference it — the import history lives on in the provenance
+    event log, so the rows can go with the tree.
+    """
+    if not import_ids:
+        return
+    session.exec(delete(ImportJob).where(col(ImportJob.import_id).in_(import_ids)))
+    session.exec(
+        delete(RepositoryImport).where(col(RepositoryImport.id).in_(import_ids))
+    )
+
+
 def delete_experiment_tree(session: Session, experiment: Experiment) -> None:
+    import_ids = session.exec(
+        select(RepositoryImport.id).where(
+            col(RepositoryImport.experiment_id) == experiment.id
+        )
+    ).all()
+    delete_imports(session, import_ids)
     samples = session.exec(
         select(Sample).where(Sample.experiment_id == experiment.id)
     ).all()
@@ -222,4 +245,11 @@ def delete_project_tree(session: Session, project: Project) -> None:
     ).all()
     for experiment in experiments:
         delete_experiment_tree(session, experiment)
+    # Experiment-scoped imports were removed with their experiments; the rest
+    # (project-level imports, experiment_id=None) are cleaned up here so the
+    # RepositoryImport.project_id foreign key cannot block project deletion.
+    import_ids = session.exec(
+        select(RepositoryImport.id).where(col(RepositoryImport.project_id) == project.id)
+    ).all()
+    delete_imports(session, import_ids)
     session.delete(project)

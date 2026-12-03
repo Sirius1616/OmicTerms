@@ -20,9 +20,14 @@ from app.core.config import settings
 from app.integration.repositories import geo
 from app.models import (
     Document,
+    EvidenceNode,
+    Experiment,
     ExternalRepoType,
     ExtractionStatus,
+    ImportJob,
     ImportJobStatus,
+    Project,
+    RepositoryImport,
     RepositoryImportStatus,
     Sample,
 )
@@ -284,3 +289,125 @@ def test_delete_imported_document_clears_import_link(
     assert imp["document_id"] is None
     assert imp["status"] == RepositoryImportStatus.succeeded.value
     assert session.get(Document, uuid.UUID(document_id)) is None
+
+
+def test_delete_experiment_with_import_succeeds(
+    upload_env, geo_mock_client, client, session
+):
+    """Regression: the RepositoryImport.experiment_id FK must not block
+    experiment deletion — an experiment that received imports deletes cleanly
+    together with its import records (and their job rows); the history stays
+    in the provenance event log."""
+    headers = _user(client, session)
+    project_id, experiment_id = _make_experiment(client, headers)
+    created = client.post(
+        "/api/v1/imports/",
+        params={
+            "repo": "geo",
+            "accession": "GSE100001",
+            "project_id": project_id,
+            "experiment_id": experiment_id,
+        },
+        headers=headers,
+    ).json()
+    imp = _get_import(client, headers, created["id"])
+    assert imp["status"] == RepositoryImportStatus.succeeded.value
+    assert imp["experiment_id"] == experiment_id
+
+    response = client.delete(f"/api/v1/experiments/{experiment_id}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    assert session.get(Experiment, uuid.UUID(experiment_id)) is None
+    imports = session.exec(
+        select(RepositoryImport).where(RepositoryImport.id == uuid.UUID(created["id"]))
+    ).all()
+    assert imports == []
+    jobs = session.exec(
+        select(ImportJob).where(ImportJob.import_id == uuid.UUID(created["id"]))
+    ).all()
+    assert jobs == []
+    samples = session.exec(
+        select(Sample).where(Sample.experiment_id == uuid.UUID(experiment_id))
+    ).all()
+    assert samples == []
+
+
+def test_delete_project_with_project_level_import_succeeds(
+    upload_env, geo_mock_client, client, session
+):
+    """Regression: the RepositoryImport.project_id FK must not block project
+    deletion for imports that were never bound to an experiment. The import
+    route always binds an experiment, so this one is created through the
+    service directly (owner: the logged-in user)."""
+    from tests.utils.user import create_user, login_headers
+
+    email = f"project-importer-{uuid.uuid4().hex[:8]}@example.com"
+    user = create_user(session, email)
+    headers = login_headers(client, email)
+    project = client.post(
+        "/api/v1/projects/", json={"name": f"P-{uuid.uuid4().hex[:6]}"}, headers=headers
+    ).json()
+
+    from app.services import import_jobs
+
+    imp_row = import_jobs.create_import(
+        session,
+        owner_id=user.id,
+        repo=ExternalRepoType.geo,
+        accession="GSE100001",
+        project_id=uuid.UUID(project["id"]),
+        experiment_id=None,
+    )
+    assert imp_row.experiment_id is None
+    import_id = imp_row.id
+
+    response = client.delete(f"/api/v1/projects/{project['id']}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    assert session.get(Project, uuid.UUID(project["id"])) is None
+    assert session.get(RepositoryImport, import_id) is None
+    jobs = session.exec(
+        select(ImportJob).where(ImportJob.import_id == import_id)
+    ).all()
+    assert jobs == []
+
+
+def test_delete_experiment_removes_tree_evidence_nodes(
+    upload_env, geo_mock_client, client, session
+):
+    """Deleting an experiment must remove the evidence nodes of everything in
+    its tree (samples, documents), not just the experiment node — no ghost
+    entities left in the graph."""
+    headers = _user(client, session)
+    project_id, experiment_id = _make_experiment(client, headers)
+    client.post(
+        "/api/v1/imports/",
+        params={
+            "repo": "geo",
+            "accession": "GSE100001",
+            "project_id": project_id,
+            "experiment_id": experiment_id,
+        },
+        headers=headers,
+    ).json()
+
+    nodes_before = session.exec(
+        select(EvidenceNode).where(EvidenceNode.project_id == uuid.UUID(project_id))
+    ).all()
+    assert len(nodes_before) > 0
+
+    response = client.delete(f"/api/v1/experiments/{experiment_id}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    nodes_after = session.exec(
+        select(EvidenceNode).where(EvidenceNode.project_id == uuid.UUID(project_id))
+    ).all()
+    # The project node and project-scoped run nodes (the extraction run of the
+    # import) legitimately outlive the experiment; every tree entity's node
+    # must be gone.
+    ghosts = [
+        node
+        for node in nodes_after
+        if node.entity_type in ("document", "sample", "experiment")
+    ]
+    assert ghosts == []

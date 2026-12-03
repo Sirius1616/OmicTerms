@@ -6,12 +6,14 @@ from sqlmodel import col, func, select
 from app import crud
 from app.api.deps import CurrentUser, SessionDep
 from app.models import (
+    Document,
     Experiment,
     ExperimentCreate,
     ExperimentPublic,
     ExperimentsPublic,
     ExperimentUpdate,
     ProvenanceActorType,
+    Sample,
 )
 from app.services import evidence, provenance
 
@@ -118,6 +120,18 @@ def delete_experiment(
     experiment = crud.get_experiment_owned_by(session, current_user.id, experiment_id)
     if not experiment:
         raise HTTPException(status_code=404, detail="Experiment not found")
+    # The tree deletion below removes sample/document rows; their evidence
+    # nodes must go too, or the graph keeps ghost entities after the delete.
+    samples = session.exec(
+        select(Sample).where(Sample.experiment_id == experiment.id)
+    ).all()
+    for sample in samples:
+        documents = session.exec(
+            select(Document).where(Document.sample_id == sample.id)
+        ).all()
+        for document in documents:
+            evidence.remove_document_node(session, document.id)
+        evidence.remove_sample_node(session, sample.id)
     provenance.record(
         session,
         project_id=experiment.project_id,
