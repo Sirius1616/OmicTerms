@@ -197,9 +197,15 @@ def select_processed_file(series: GeoSeries) -> str | None:
 
 def _upload_root(upload_dir: str | None) -> Path:
     root = Path(upload_dir or settings.UPLOAD_DIR)
-    if not root.is_absolute():
-        root = Path(__file__).resolve().parents[2] / root
-    return root
+    if root.is_absolute():
+        return root
+    # A relative UPLOAD_DIR must resolve identically everywhere: the upload
+    # route and the extraction worker anchor it at the backend root (the app
+    # package's parent), not at this module's directory — anchoring it here
+    # wrote imported files into app/uploads/ where nothing could read them.
+    from app.services.extraction_job import APP_ROOT
+
+    return APP_ROOT / root
 
 
 def _hierarchy_for(

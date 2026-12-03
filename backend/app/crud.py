@@ -10,12 +10,16 @@ from sqlmodel import Session, col, create_engine, delete, select
 from app.core.config import settings
 from app.core.security import hash_password, verify_password
 from app.models import (
+    AnalysisArtifact,
+    AnalysisRun,
     Conversation,
     DatasetMetadata,
     Document,
     Experiment,
     Explanation,
     ExtractionJob,
+    Finding,
+    FindingEvidence,
     ImportJob,
     Message,
     Project,
@@ -252,4 +256,23 @@ def delete_project_tree(session: Session, project: Project) -> None:
         select(RepositoryImport.id).where(col(RepositoryImport.project_id) == project.id)
     ).all()
     delete_imports(session, import_ids)
+    # AnalysisRun.project_id and Finding.project_id are real foreign keys, so
+    # the project's run history and findings must go with it — artifacts and
+    # evidence links first, they reference the rows being removed.
+    run_ids = session.exec(
+        select(AnalysisRun.id).where(col(AnalysisRun.project_id) == project.id)
+    ).all()
+    if run_ids:
+        session.exec(
+            delete(AnalysisArtifact).where(col(AnalysisArtifact.run_id).in_(run_ids))
+        )
+    session.exec(delete(AnalysisRun).where(col(AnalysisRun.project_id) == project.id))
+    finding_ids = session.exec(
+        select(Finding.id).where(col(Finding.project_id) == project.id)
+    ).all()
+    if finding_ids:
+        session.exec(
+            delete(FindingEvidence).where(col(FindingEvidence.finding_id).in_(finding_ids))
+        )
+    session.exec(delete(Finding).where(col(Finding.project_id) == project.id))
     session.delete(project)

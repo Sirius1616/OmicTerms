@@ -60,6 +60,28 @@ def upload_env(tmp_path, monkeypatch):
 
 
 @pytest.fixture()
+def relative_upload_env(monkeypatch):
+    """Production-like config: a relative UPLOAD_DIR, as the deployed service
+    uses. Anchors writes/reads at the backend root; created files are cleaned
+    up afterwards so the repository stays clean."""
+    monkeypatch.setattr(settings, "UPLOAD_DIR", "uploads")
+    monkeypatch.setattr(
+        "app.api.routes.documents.run_extraction_job", lambda job_id: None
+    )
+
+    from app.services.extraction_job import APP_ROOT
+
+    root = APP_ROOT / "uploads"
+    known_before = {p.name for p in root.glob("*")} if root.exists() else set()
+
+    yield root
+
+    for path in root.glob("*"):
+        if path.name not in known_before:
+            path.unlink()
+
+
+@pytest.fixture()
 def geo_mock_client(monkeypatch):
     """Patches GeoClient so the executor serves recorded real GSE100001
     responses instead of touching the network."""
@@ -411,3 +433,76 @@ def test_delete_experiment_removes_tree_evidence_nodes(
         if node.entity_type in ("document", "sample", "experiment")
     ]
     assert ghosts == []
+
+
+def test_import_with_relative_upload_dir_serves_file_and_extracts(
+    relative_upload_env, geo_mock_client, client, session
+):
+    """Regression: with the production-like relative UPLOAD_DIR, the imported
+    file must land where the extraction worker and the download route read it
+    (the backend root), not inside the app package directory. Previously the
+    import row said `succeeded` while extraction failed with FileNotFoundError
+    and the file download 404'd."""
+    from app.services.extraction_job import APP_ROOT
+
+    headers = _user(client, session)
+    created = client.post(
+        "/api/v1/imports/",
+        params={"repo": "geo", "accession": "GSE100001"},
+        headers=headers,
+    ).json()
+    imp = _get_import(client, headers, created["id"])
+    assert imp["status"] == RepositoryImportStatus.succeeded.value
+
+    document_id = imp["document_id"]
+    assert document_id
+    doc = client.get(f"/api/v1/documents/{document_id}", headers=headers).json()
+    assert doc["extraction_status"] == ExtractionStatus.success.value
+
+    filename = Path(doc["file_url"]).name
+    stored = APP_ROOT / "uploads" / filename
+    assert stored.exists()
+
+    response = client.get(f"/api/v1/uploads/{filename}", headers=headers)
+    assert response.status_code == 200, response.text
+    assert len(response.content) > 0
+
+
+def test_delete_project_with_full_import_and_extraction_run_succeeds(
+    upload_env, geo_mock_client, client, session
+):
+    """Regression: AnalysisRun.project_id is a real FK and every import creates
+    an extraction run (even a failed one), so deleting a project that contains
+    an import must remove the run history too — artifacts first — or the FK
+    blocks the delete with a 500."""
+    from app.models import AnalysisArtifact, AnalysisRun
+
+    headers = _user(client, session)
+    created = client.post(
+        "/api/v1/imports/",
+        params={"repo": "geo", "accession": "GSE100001"},
+        headers=headers,
+    ).json()
+    imp = _get_import(client, headers, created["id"])
+    assert imp["status"] == RepositoryImportStatus.succeeded.value
+    project_id = imp["project_id"]
+    assert project_id
+
+    runs = session.exec(
+        select(AnalysisRun).where(AnalysisRun.project_id == uuid.UUID(project_id))
+    ).all()
+    assert len(runs) > 0
+    run_ids = [run.id for run in runs]
+
+    response = client.delete(f"/api/v1/projects/{project_id}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    assert session.get(Project, uuid.UUID(project_id)) is None
+    remaining_runs = session.exec(
+        select(AnalysisRun).where(AnalysisRun.project_id == uuid.UUID(project_id))
+    ).all()
+    assert remaining_runs == []
+    artifacts = session.exec(
+        select(AnalysisArtifact).where(AnalysisArtifact.run_id.in_(run_ids))
+    ).all()
+    assert artifacts == []
