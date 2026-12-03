@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import { Dna, MapPin } from "lucide-react"
 import { useState } from "react"
 import { EmptyState } from "@/components/Common/EmptyState"
+import ConsensusHelix from "@/components/Documents/ConsensusHelix"
 import GenomicsTrack from "@/components/Documents/GenomicsTrack"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -282,6 +283,7 @@ export default function ConsensusPanel({
       ) : artifact ? (
         <>
           <GenomicsTrack artifact={artifact} />
+          <ConsensusHelix artifact={artifact} />
           <SkippedVariantsPanel artifact={artifact} />
         </>
       ) : null}

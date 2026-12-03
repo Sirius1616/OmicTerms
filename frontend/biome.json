@@ -53,7 +53,10 @@
   },
   "overrides": [
     {
-      "includes": ["src/components/Documents/GenomicsTrack.tsx"],
+      "includes": [
+        "src/components/Documents/GenomicsTrack.tsx",
+        "src/components/Documents/ConsensusHelix.tsx"
+      ],
       "linter": {
         "rules": {
           "a11y": {

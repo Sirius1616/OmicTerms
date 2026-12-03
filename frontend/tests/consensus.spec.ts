@@ -33,9 +33,10 @@ const REFERENCE = Array.from(
 
 const CONSENSUS = (() => {
   const chars = REFERENCE.split("")
-  // applied variants (1-based, region-relative)
+  // applied variants (1-based, region-relative); pos 1020 lands inside the
+  // first 210 bp so the helix view has a rung to highlight
   const applied = [
-    { pos: 1500, ref: "G", alt: "T" },
+    { pos: 1020, ref: "T", alt: "G" },
     { pos: 3050, ref: "G", alt: "T" },
   ]
   for (const variant of applied) {
@@ -335,6 +336,24 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   await expect(page.getByTestId("skipped-variant-row").first()).toContainText(
     "Multiple ALT alleles at one site",
   )
+
+  // Level 2: illustrative helix — real sequence, schematic geometry, caption
+  const helix = page.getByTestId("consensus-helix")
+  await expect(helix).toBeVisible()
+  await expect(page.getByTestId("consensus-helix-caption")).toContainText(
+    "Illustrative B-DNA model · sequence real · geometry schematic.",
+  )
+  await expect(helix).toHaveAttribute("role", "img")
+  const helixFigure = page.getByTestId("consensus-helix-card").locator("figure")
+  await expect(helixFigure).toHaveAttribute(
+    "aria-label",
+    /1 applied variant rung/,
+  )
+
+  // prefers-reduced-motion must not break the helix
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect(helix).toBeVisible()
+  await page.emulateMedia({ reducedMotion: "no-preference" })
 
   // a11y scoped to the consensus panel
   const results = await new AxeBuilder({ page })

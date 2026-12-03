@@ -1,5 +1,9 @@
 import type { CSSProperties } from "react"
 
+import {
+  type HelixGeometry,
+  helixStrandPath,
+} from "@/components/Common/HelixPrimitives"
 import { cn } from "@/lib/utils"
 
 const PERIOD = 200
@@ -14,14 +18,20 @@ const BASES = [
   "var(--pa-cytosine)",
 ]
 
+const HERO_GEOMETRY: HelixGeometry = {
+  period: PERIOD,
+  axis: AXIS,
+  amp: AMP,
+  samples: SAMPLES,
+  bpCount: PERIOD,
+  pxPerBp: 1,
+}
+
 function strandPath(sign: number) {
-  let d = ""
-  for (let i = 0; i <= SAMPLES; i++) {
-    const y = (PERIOD * i) / SAMPLES
-    const x = AXIS + sign * AMP * Math.sin((2 * Math.PI * y) / PERIOD)
-    d += `${i === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)} `
-  }
-  return d.trim()
+  // The two strands are the same sine wave half a turn apart; sign=-1 is
+  // exactly the phase-shifted copy of sign=+1.
+  const halfTurn = PERIOD / 2
+  return helixStrandPath(HERO_GEOMETRY, sign === 1 ? 0 : halfTurn)
 }
 
 function HelixPeriod() {
