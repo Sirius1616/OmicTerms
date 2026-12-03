@@ -192,3 +192,26 @@ test("project detail shows breadcrumbs and the project's documents", async ({
   // Data from other projects never appears: the table is project-scoped.
   await expect(page.getByText("tree-doc.tsv")).toHaveCount(0)
 })
+
+test("project detail page: add experiment and sample inline", async ({
+  page,
+}) => {
+  const token = await superuserToken(page)
+  const projectName = `Inline ${Date.now()}`
+  const project = await api(token, "POST", "/projects/", { name: projectName })
+
+  await page.goto(`/projects/${project.id}`)
+
+  // Creation controls live on the detail page itself, not just the tree.
+  await page.getByTestId("add-experiment-button").click()
+  await page.locator("#create-entity-name").fill("Inline experiment")
+  await page.getByTestId("create-experiment-submit").click()
+  await expect(page.getByText("Experiment created")).toBeVisible()
+  await expect(page.getByText("Inline experiment").first()).toBeVisible()
+
+  await page.getByTestId(/^add-sample-button-/).click()
+  await page.locator("#create-entity-name").fill("Inline sample")
+  await page.getByTestId("create-sample-submit").click()
+  await expect(page.getByText("Sample created")).toBeVisible()
+  await expect(page.getByText("Inline sample").first()).toBeVisible()
+})
