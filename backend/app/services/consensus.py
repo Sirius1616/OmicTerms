@@ -419,6 +419,10 @@ def build_consensus_payload(
         reference.sequence, start0, end0, records, chrom
     )
 
+    from app.services import chemistry
+
+    chem = chemistry.summarize(consensus)
+
     return {
         "kind": "consensus_sequence",
         "tool": TOOL_NAME,
@@ -449,6 +453,7 @@ def build_consensus_payload(
         "reference_sequence": reference.sequence,
         "applied": applied,
         "skipped": skipped,
+        "chemistry": chem,
         "counts": {
             "records": len(records),
             "applied": len(applied),
@@ -502,6 +507,14 @@ def execute_consensus(
             },
             "counts": payload["counts"],
             "skipped_reasons": _count_reasons(payload["skipped"]),
+            "chemistry": {
+                "gc_percent": payload["chemistry"]["gc_percent"],
+                "tm_celsius": payload["chemistry"]["tm_celsius"],
+                "observed_expected": payload["chemistry"]["cpg"][
+                    "observed_expected"
+                ],
+                "cpg_island": payload["chemistry"]["cpg_island"],
+            },
         }
         session.add(run)
         session.commit()

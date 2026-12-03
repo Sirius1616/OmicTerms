@@ -127,6 +127,30 @@ function artifactPayload() {
     },
     consensus_sequence: CONSENSUS.sequence,
     reference_sequence: REFERENCE,
+    chemistry: {
+      gc_percent: 50.0,
+      n_non_acgt_bases: 0,
+      tm_celsius: 61.4,
+      tm_inputs: {
+        na_concentration_m: 0.05,
+        strand_concentration_m: 5e-7,
+      },
+      cpg: {
+        n: CONSENSUS.sequence.length,
+        n_c: 525,
+        n_g: 525,
+        n_cpg: 100,
+        observed_expected: 0.38,
+      },
+      cpg_island: false,
+      cpg_island_window_bp: 200,
+      cpg_island_rule: "GC ≥ 50% and O/E ≥ 0.6 over a 200 bp window",
+      tm_note: null,
+      citations: [
+        "SantaLucia 1998, PNAS 95:1460-1465 (unified NN parameters)",
+        "Gardiner-Garden & Frommer 1987, J Mol Biol 196:261-282",
+      ],
+    },
     applied: CONSENSUS.applied.map((variant) => ({
       chrom: "1",
       pos: variant.pos,
@@ -354,6 +378,18 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   await page.emulateMedia({ reducedMotion: "reduce" })
   await expect(helix).toBeVisible()
   await page.emulateMedia({ reducedMotion: "no-preference" })
+
+  // Story 68-D: chemistry summary stamped on BOTH views with citations
+  for (const testId of ["track-chemistry", "helix-chemistry"]) {
+    const block = page.getByTestId(testId)
+    await expect(block).toBeVisible()
+    await expect(block).toContainText("61.4 °C")
+    await expect(block).toContainText("50.0 %")
+    await expect(block).toContainText("0.38")
+    await expect(block).toContainText("no")
+    await expect(block).toContainText("SantaLucia 1998")
+    await expect(block).toContainText("Gardiner-Garden")
+  }
 
   // a11y scoped to the consensus panel
   const results = await new AxeBuilder({ page })

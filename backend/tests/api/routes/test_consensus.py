@@ -212,6 +212,15 @@ def test_consensus_run_succeeds_end_to_end(
     assert payload["reference"]["genome"] == "hg38"
     assert payload["reference"]["cache_hit"] is False
     assert len(payload["reference"]["response_sha256"]) == 64
+    # Story 68-D: chemistry summary stamped onto the artifact
+    chem = payload["chemistry"]
+    assert chem["gc_percent"] == pytest.approx(
+        100.0 * sum(1 for base in REFERENCE_30BP if base in "GC") / 30, abs=1e-9
+    )
+    assert chem["tm_celsius"] is not None
+    assert chem["cpg"]["n"] == 30
+    assert chem["cpg_island"] is None  # 30 bp < the 200 bp window
+    assert any("SantaLucia 1998" in c for c in chem["citations"])
     assert [entry["reason"] for entry in payload["skipped"]] == [
         "no_alt_genotype",
         "multi_allelic",

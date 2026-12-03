@@ -13,6 +13,28 @@ export type AppliedVariant = {
   line: number
 }
 
+export type ConsensusChemistry = {
+  gc_percent: number | null
+  n_non_acgt_bases: number
+  tm_celsius: number | null
+  tm_inputs: {
+    na_concentration_m: number
+    strand_concentration_m: number
+  }
+  cpg: {
+    n: number
+    n_c: number
+    n_g: number
+    n_cpg: number
+    observed_expected: number | null
+  }
+  cpg_island: boolean | null
+  cpg_island_window_bp: number
+  cpg_island_rule: string
+  tm_note: string | null
+  citations: string[]
+}
+
 export type SkippedVariant = AppliedVariant & {
   reason: string
 }
@@ -45,6 +67,7 @@ export type ConsensusArtifact = {
   }
   consensus_sequence: string
   reference_sequence: string
+  chemistry: ConsensusChemistry
   applied: AppliedVariant[]
   skipped: SkippedVariant[]
   counts: { records: number; applied: number; skipped: number }

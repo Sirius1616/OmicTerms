@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Dna } from "lucide-react"
 import { useMemo, useState } from "react"
 
 import { EmptyState } from "@/components/Common/EmptyState"
+import ChemistrySummary from "@/components/Documents/ChemistrySummary"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -191,6 +192,11 @@ export default function GenomicsTrack({
             </Button>
           </div>
         </div>
+
+        <ChemistrySummary
+          chemistry={artifact.chemistry}
+          testId="track-chemistry"
+        />
       </CardContent>
     </Card>
   )
