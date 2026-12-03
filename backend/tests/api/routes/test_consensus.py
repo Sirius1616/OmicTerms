@@ -232,7 +232,9 @@ def test_consensus_artifact_bytes_verify_against_sha256(
     )
 
     artifact_row = session.exec(
-        select(AnalysisArtifact).where(AnalysisArtifact.run_id == run["id"])
+        select(AnalysisArtifact).where(
+            AnalysisArtifact.run_id == uuid.UUID(run["id"])
+        )
     ).first()
     assert artifact_row is not None
     payload_response = client.get(artifact_row.file_url, headers=owner)
@@ -269,7 +271,7 @@ def test_consensus_genome_hg19_works_with_declared_assembly(
     document = _upload_variants(client, owner, sample_id, _vcf())
     session.add(
         DatasetMetadata(
-            document_id=document["id"], genome_assembly="GRCh37"
+            document_id=uuid.UUID(document["id"]), genome_assembly="GRCh37"
         )
     )
     session.commit()
@@ -292,7 +294,9 @@ def test_consensus_assembly_conflict_is_422_at_request_time(
     sample_id = _make_sample(client, owner)
     document = _upload_variants(client, owner, sample_id, _vcf())
     session.add(
-        DatasetMetadata(document_id=document["id"], genome_assembly="grch37")
+        DatasetMetadata(
+            document_id=uuid.UUID(document["id"]), genome_assembly="grch37"
+        )
     )
     session.commit()
 
