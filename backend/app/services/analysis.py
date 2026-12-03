@@ -30,9 +30,7 @@ Policies (deliberate, documented):
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
-import json
 import math
 import uuid
 from dataclasses import dataclass
@@ -296,23 +294,10 @@ def run_pca(parsed: ParsedMatrix, groups: dict[str, list[str]]) -> dict[str, Any
 
 
 def _artifact_path(run_id: uuid.UUID, artifact_id: uuid.UUID, payload: dict[str, Any]) -> tuple[Path, str, str, int]:
-    """Store the artifact content-addressed under the uploads directory and
-    return (path, sha256, api file_url, size). The URL is served by the
-    ownership-checked artifact download route."""
-    from app.core.config import settings as app_settings
-    from app.services.extraction_job import upload_dir
+    """Store the artifact content-addressed (shared helper, Stories 25/68)."""
+    from app.services import artifacts
 
-    content = json.dumps(payload, sort_keys=True, allow_nan=False).encode("utf-8")
-    digest = hashlib.sha256(content).hexdigest()
-    directory = upload_dir()
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"analysis-{digest}.json"
-    if not path.exists():
-        path.write_bytes(content)
-    file_url = (
-        f"{app_settings.API_V1_STR}/runs/{run_id}/artifacts/{artifact_id}"
-    )
-    return path, digest, file_url, len(content)
+    return artifacts.store_artifact(run_id, artifact_id, payload)
 
 
 def execute_analysis(
@@ -419,9 +404,9 @@ def _read_document(session: Session, document: Document) -> str:
 
 def artifact_file_path(sha256: str) -> Path:
     """Resolve the content-addressed artifact path from its sha256."""
-    from app.services.extraction_job import upload_dir
+    from app.services import artifacts
 
-    return upload_dir() / f"analysis-{sha256}.json"
+    return artifacts.artifact_file_path(sha256)
 
 
 def list_run_artifacts(session: Session, run_id: uuid.UUID) -> list[AnalysisArtifact]:

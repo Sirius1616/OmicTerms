@@ -37,6 +37,14 @@ class Settings(BaseSettings):
     EXTRACTION_JOB_STALE_RUNNING_SECONDS: int = 300
     EXTRACTION_POLLER_ENABLED: bool = True
     EXTRACTION_POLL_INTERVAL: int = 15
+    # Story 68 — reference sequence retrieval (UCSC getData/sequence). Only
+    # this host is ever contacted; region size is hard-capped; responses are
+    # cached content-addressed under the uploads directory.
+    REFERENCE_BASE_URL: str = "https://api.genome.ucsc.edu"
+    REFERENCE_TIMEOUT_SECONDS: float = 30.0
+    REFERENCE_RATE_INTERVAL_SECONDS: float = 0.5
+    REFERENCE_MAX_REGION_BP: int = 50_000
+    REFERENCE_CACHE_DIR: str = "uploads/references"
     ENVIRONMENT: Literal["local", "development", "production"] = "local"
     BACKEND_CORS_ORIGIN: Annotated[list[AnyUrl] | str, BeforeValidator(parse_cors)] = []
     FRONTEND_HOST: str = "http://localhost:5173"

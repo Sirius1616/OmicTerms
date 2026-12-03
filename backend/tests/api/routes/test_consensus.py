@@ -1,0 +1,404 @@
+"""Story 68-A — consensus endpoint tests (offline fixtures).
+
+The UCSC client is stubbed with a deterministic MockTransport serving a
+synthetic reference, so these verify the wiring without touching the
+network: queue → run lifecycle → artifact, cache hits, request-time
+refusals, and honest skip reasons in the stored payload.
+"""
+
+import gzip
+import hashlib
+import json
+import uuid
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlmodel import select
+
+from app.core.config import settings
+from app.models import (
+    AnalysisArtifact,
+    AnalysisRunStatus,
+    DatasetMetadata,
+)
+
+pytestmark = pytest.mark.integration
+
+REFERENCE_30BP = "ACGTACGTACGTACGTACGTACGTACGTAC"  # chr1:1-30 synthetic
+
+
+def _email(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:8]}@example.com"
+
+
+@pytest.fixture(autouse=True)
+def _background_uses_test_db(monkeypatch):
+    from app import crud
+    from tests import conftest
+
+    monkeypatch.setattr(crud, "engine", conftest.engine)
+
+
+@pytest.fixture()
+def upload_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "REFERENCE_CACHE_DIR", str(tmp_path / "refs"))
+    monkeypatch.setattr(
+        "app.api.routes.documents.run_extraction_job", lambda job_id: None
+    )
+    return tmp_path
+
+
+@pytest.fixture()
+def ucsc_mock(monkeypatch):
+    """Serves the synthetic reference; counts calls for cache-hit asserts."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        params = dict(request.url.params)
+        start0 = int(params["start"])
+        end0 = int(params["end"])
+        sequence = (REFERENCE_30BP * 100)[start0:end0]
+        return httpx.Response(
+            200,
+            json={
+                "genome": params["genome"],
+                "chrom": params["chrom"],
+                "start": start0,
+                "end": end0,
+                "numBytes": end0 - start0,
+                "sequence": sequence,
+            },
+        )
+
+    mock_client = _ucsc_client_with(handler)
+    monkeypatch.setattr(
+        "app.integration.repositories.ucsc.UcscClient", lambda: mock_client
+    )
+    return calls
+
+
+class _StubClient:
+    def __init__(self, handler: httpx.MockTransport) -> None:
+        self._transport = handler
+
+    def get_sequence(
+        self, genome: str, chrom: str, start0: int, end0: int
+    ) -> tuple[str, str, str]:
+        request = httpx.Request(
+            "GET",
+            f"https://api.genome.ucsc.edu/getData/sequence"
+            f"?genome={genome}&chrom={chrom}&start={start0}&end={end0}",
+        )
+        response = self._transport.handle_request(request)
+        digest = hashlib.sha256(response.content).hexdigest()
+        body = json.loads(response.content)
+        return (
+            body["sequence"].upper(),
+            str(request.url),
+            digest,
+        )
+
+
+def _ucsc_client_with(handler) -> _StubClient:
+    return _StubClient(httpx.MockTransport(handler))
+
+
+def _owner(client, session):
+    email = _email("owner")
+    from tests.utils.user import create_user, login_headers
+
+    create_user(session, email)
+    return login_headers(client, email)
+
+
+def _make_sample(client, headers) -> str:
+    project_id = client.post(
+        "/api/v1/projects/", json={"name": f"P-{uuid.uuid4().hex[:6]}"}, headers=headers
+    ).json()["id"]
+    experiment_id = client.post(
+        f"/api/v1/projects/{project_id}/experiments",
+        json={"name": "Experiment"},
+        headers=headers,
+    ).json()["id"]
+    return client.post(
+        f"/api/v1/experiments/{experiment_id}/samples",
+        json={"name": "Sample"},
+        headers=headers,
+    ).json()["id"]
+
+
+def _vcf() -> bytes:
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=1000>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+        "chr1\t2\t.\tC\tG\t.\tPASS\t.\tGT\t0/1",  # applies
+        "chr1\t5\t.\tA\tT\t.\tPASS\t.\tGT\t0/0",  # no_alt_genotype
+        "chr1\t9\t.\tT\tA,T\t.\tPASS\t.\tGT\t1/2",  # multi_allelic
+        "chr1\t20\t.\tT\t<DEL>\t.\tPASS\t.\tGT\t0/1",  # symbolic
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def _upload_variants(client, headers, sample_id: str, content: bytes) -> dict:
+    response = client.post(
+        "/api/v1/documents/",
+        files={"file": ("calls.vcf", content, "text/plain")},
+        data={"sample_id": sample_id, "data_type": "variants"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _queue_consensus(client, headers, document_id: str, body: dict) -> dict:
+    """Queue the run and re-fetch it — the response body is serialised
+    before the background executor runs."""
+    response = client.post(
+        f"/api/v1/documents/{document_id}/consensus", json=body, headers=headers
+    )
+    assert response.status_code == 201, response.text
+    queued = response.json()
+    fetched = client.get(f"/api/v1/runs/{queued['id']}", headers=headers)
+    assert fetched.status_code == 200, fetched.text
+    return fetched.json()
+
+
+def test_consensus_run_succeeds_end_to_end(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30},
+    )
+    assert run["status"] == AnalysisRunStatus.succeeded.value
+    assert run["tool_name"] == "variant-consensus"
+    assert run["adapter_id"] == "reference:ucsc:v1"
+    assert run["runtime_info"]["counts"] == {
+        "records": 4,
+        "applied": 1,
+        "skipped": 3,
+    }
+    assert run["runtime_info"]["skipped_reasons"] == {
+        "no_alt_genotype": 1,
+        "multi_allelic": 1,
+        "symbolic_or_unrepresentable": 1,
+    }
+
+    artifacts_response = client.get(
+        f"/api/v1/runs/{run['id']}/artifacts", headers=owner
+    )
+    assert artifacts_response.status_code == 200, artifacts_response.text
+    artifacts = artifacts_response.json()["data"]
+    assert [artifact["kind"] for artifact in artifacts] == ["consensus_sequence"]
+
+    artifact = artifacts[0]
+    payload_response = client.get(artifact["file_url"], headers=owner)
+    assert payload_response.status_code == 200
+    payload = payload_response.json()
+    # chr1:1-30 of the synthetic reference with pos2 C→G applied
+    expected = "AGGT" + REFERENCE_30BP[4:30]
+    assert payload["consensus_sequence"] == expected
+    assert payload["reference"]["genome"] == "hg38"
+    assert payload["reference"]["cache_hit"] is False
+    assert len(payload["reference"]["response_sha256"]) == 64
+    assert [entry["reason"] for entry in payload["skipped"]] == [
+        "no_alt_genotype",
+        "multi_allelic",
+        "symbolic_or_unrepresentable",
+    ]
+
+
+def test_consensus_artifact_bytes_verify_against_sha256(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30},
+    )
+
+    artifact_row = session.exec(
+        select(AnalysisArtifact).where(AnalysisArtifact.run_id == run["id"])
+    ).first()
+    assert artifact_row is not None
+    payload_response = client.get(artifact_row.file_url, headers=owner)
+    assert payload_response.status_code == 200
+    assert hashlib.sha256(payload_response.content).hexdigest() == artifact_row.sha256
+
+
+def test_consensus_second_run_uses_reference_cache(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    body = {"chrom": "chr1", "start": 1, "end": 30}
+
+    first = _queue_consensus(client, owner, document["id"], body)
+    second = _queue_consensus(client, owner, document["id"], body)
+    assert first["status"] == "succeeded"
+    assert second["status"] == "succeeded"
+    assert first["runtime_info"]["reference"]["cache_hit"] is False
+    assert second["runtime_info"]["reference"]["cache_hit"] is True
+    # Exactly one reference fetch for two runs: the second came from cache.
+    assert len(ucsc_mock) == 1
+    cache_dir = Path(upload_env / "refs")
+    cached = list(cache_dir.glob("*.json"))
+    assert len(cached) == 1
+
+
+def test_consensus_genome_hg19_works_with_declared_assembly(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    session.add(
+        DatasetMetadata(
+            document_id=document["id"], genome_assembly="GRCh37"
+        )
+    )
+    session.commit()
+
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30},
+    )
+    assert run["status"] == "succeeded"
+    assert run["runtime_info"]["region"]["genome"] == "hg19"
+    assert run["runtime_info"]["region"]["assembly"] == "grch37"
+
+
+def test_consensus_assembly_conflict_is_422_at_request_time(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    session.add(
+        DatasetMetadata(document_id=document["id"], genome_assembly="grch37")
+    )
+    session.commit()
+
+    response = client.post(
+        f"/api/v1/documents/{document['id']}/consensus",
+        json={"chrom": "chr1", "start": 1, "end": 30, "genome": "hg38"},
+        headers=owner,
+    )
+    assert response.status_code == 422, response.text
+    assert "conflicts" in response.json()["detail"]
+
+
+def test_consensus_requires_variants_document(upload_env, client, session):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    response = client.post(
+        "/api/v1/documents/",
+        files={"file": ("counts.tsv", b"gene\tS1\nTP53\t1.0\n", "text/plain")},
+        data={"sample_id": sample_id, "data_type": "expression"},
+        headers=owner,
+    )
+    assert response.status_code == 201
+    document = response.json()
+
+    response = client.post(
+        f"/api/v1/documents/{document['id']}/consensus",
+        json={"chrom": "chr1", "start": 1, "end": 30},
+        headers=owner,
+    )
+    assert response.status_code == 422, response.text
+    assert "variant documents only" in response.json()["detail"]
+
+
+def test_consensus_request_time_refusals(upload_env, client, session):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    url = f"/api/v1/documents/{document['id']}/consensus"
+
+    oversized = client.post(
+        url,
+        json={"chrom": "chr1", "start": 1, "end": settings.REFERENCE_MAX_REGION_BP + 1},
+        headers=owner,
+    )
+    assert oversized.status_code == 422
+    assert "cap" in oversized.json()["detail"]
+
+    bad_chrom = client.post(
+        url, json={"chrom": "1", "start": 1, "end": 30}, headers=owner
+    )
+    assert bad_chrom.status_code == 422
+    assert "Invalid contig" in bad_chrom.json()["detail"]
+
+    invalid_range = client.post(
+        url, json={"chrom": "chr1", "start": 5, "end": 4}, headers=owner
+    )
+    assert invalid_range.status_code == 422
+    assert "Invalid region" in invalid_range.json()["detail"]
+
+    beyond_contig = client.post(
+        url, json={"chrom": "chr1", "start": 1, "end": 1001}, headers=owner
+    )
+    assert beyond_contig.status_code == 422
+    assert "exceeds" in beyond_contig.json()["detail"]
+
+
+def test_consensus_cross_user_and_unauthenticated_denied(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+
+    intruder_email = _email("intruder")
+    from tests.utils.user import create_user, login_headers
+
+    create_user(session, intruder_email)
+    intruder = login_headers(client, intruder_email)
+
+    assert (
+        client.post(
+            f"/api/v1/documents/{document['id']}/consensus",
+            json={"chrom": "chr1", "start": 1, "end": 30},
+            headers=intruder,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/documents/{document['id']}/consensus",
+            json={"chrom": "chr1", "start": 1, "end": 30},
+        ).status_code
+        in (401, 403)
+    )
+
+
+def test_consensus_gzipped_vcf_supported(upload_env, ucsc_mock, client, session):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(
+        client, owner, sample_id, gzip.compress(_vcf())
+    )
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30},
+    )
+    assert run["status"] == "succeeded"

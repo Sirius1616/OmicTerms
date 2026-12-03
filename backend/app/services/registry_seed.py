@@ -159,6 +159,22 @@ TOOLS: list[dict[str, object]] = [
         ),
     },
     {
+        "name": "OmicTerms region consensus",
+        "version_policy": "tool version pinned per run",
+        "category": "consensus",
+        "website_url": None,
+        "docs_url": None,
+        "input_formats": [".vcf"],
+        "output_formats": ["consensus sequence artifact"],
+        "internal_representation_mapping_id": "reference:ucsc:v1",
+        "support_status": "supported",
+        "notes": (
+            "Reconstructs a reference region's consensus by applying a "
+            "variants document onto the UCSC getData/sequence reference "
+            "(union GT, machine-readable skip reasons)."
+        ),
+    },
+    {
         "name": "NanoVar",
         "version_policy": "tool release pinned on import",
         "category": "variant-caller",

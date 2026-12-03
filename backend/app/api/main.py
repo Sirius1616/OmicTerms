@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.routes import (
     compatibility,
+    consensus,
     documents,
     evidence,
     experiments,
@@ -29,6 +30,7 @@ api_router.include_router(users.router)
 api_router.include_router(private.router)
 api_router.include_router(documents.router)
 api_router.include_router(documents.upload_router)
+api_router.include_router(consensus.router)
 api_router.include_router(validations.router)
 api_router.include_router(validations.validation_router)
 api_router.include_router(projects.router)

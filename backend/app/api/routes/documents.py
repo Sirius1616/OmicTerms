@@ -99,6 +99,7 @@ async def create_document(
         b"\x89PNG\r": "png",  # PNG
         b"\xff\xd8\xff": "jpeg",  # JPEG
         b"PK\x03\x04": "zip",  # docx / xlsx are zips
+        b"\x1f\x8b": "gzip",  # .gz — GEO imports and gzipped VCF/BED
     }
     await file.seek(0)
     sample = await file.read(1024)
