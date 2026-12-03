@@ -199,7 +199,7 @@ const UploadDocument = ({
             <Label>File</Label>
             <Input
               type="file"
-              accept=".pdf,.doc,.docx,.txt,.eml,.tsv,.csv,.vcf,.bed"
+              accept=".pdf,.doc,.docx,.txt,.eml,.tsv,.csv,.vcf,.bed,.gz"
               onChange={(event) => setFile(event.target.files?.[0] ?? null)}
             />
           </div>
