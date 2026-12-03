@@ -95,7 +95,7 @@ test("imports: GEO form validates and runs pending to succeeded with links", asy
   )
   const email = `imports-happy-${Date.now()}@example.com`
   await apiRegister(email)
-  const mocks = await mockImports(page, [
+  const _mocks = await mockImports(page, [
     { data: [], count: 0 },
     importRow("pending"),
     importRow("pending"),

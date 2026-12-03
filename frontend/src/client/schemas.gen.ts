@@ -558,6 +558,43 @@ export const CompatibilityReportsPublicSchema = {
     title: 'CompatibilityReportsPublic'
 } as const;
 
+export const ConsensusRequestSchema = {
+    properties: {
+        chrom: {
+            type: 'string',
+            maxLength: 16,
+            title: 'Chrom'
+        },
+        start: {
+            type: 'integer',
+            minimum: 1,
+            title: 'Start'
+        },
+        end: {
+            type: 'integer',
+            minimum: 1,
+            title: 'End'
+        },
+        genome: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 8
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Genome'
+        }
+    },
+    type: 'object',
+    required: ['chrom', 'start', 'end'],
+    title: 'ConsensusRequest',
+    description: `One region to reconstruct. \`\`start\`\`/\`\`end\`\` are 1-based inclusive;
+\`\`genome\`\` is optional when the document declares its assembly.`
+} as const;
+
 export const CoordinateSystemSchema = {
     type: 'string',
     enum: ['0-based', '1-based', 'unknown'],

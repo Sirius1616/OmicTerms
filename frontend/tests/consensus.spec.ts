@@ -1,0 +1,368 @@
+import AxeBuilder from "@axe-core/playwright"
+import { expect, type Page, test } from "@playwright/test"
+
+// Story 68-B — Level 1 genomics track on the document page: consensus form,
+// run lifecycle (queued → succeeded), base-coloured track with ruler and
+// variant markers, 2,000 bp pagination at 60 bp rows, reference/consensus
+// toggle, and the honest skipped-records panel. The backend API is mocked
+// with page.route (precedent: imports.spec.ts) so no network reference
+// fetch happens; the service itself is covered by backend tests offline.
+
+const password = "consensus-password-123"
+const API_BASE = process.env.VITE_API_URL ?? "http://localhost:8000"
+
+async function apiRegister(email: string) {
+  const response = await fetch(`${API_BASE}/api/v1/users/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ full_name: "Consensus Tester", email, password }),
+  })
+  expect(response.ok, "signup").toBeTruthy()
+}
+
+const DOCUMENT_ID = "a0000000-0000-4000-8000-000000000001"
+const RUN_ID = "a0000000-0000-4000-8000-000000000002"
+const ARTIFACT_ID = "a0000000-0000-4000-8000-000000000003"
+
+const REGION_START = 1001
+const REGION_END = 3100 // 2100 bp → 2 pages of 2,000 bp at 60 bp rows
+const REFERENCE = Array.from(
+  { length: REGION_END - REGION_START + 1 },
+  (_, i) => "ACGT"[i % 4],
+).join("")
+
+const CONSENSUS = (() => {
+  const chars = REFERENCE.split("")
+  // applied variants (1-based, region-relative)
+  const applied = [
+    { pos: 1500, ref: "G", alt: "T" },
+    { pos: 3050, ref: "G", alt: "T" },
+  ]
+  for (const variant of applied) {
+    chars[variant.pos - REGION_START] = variant.alt
+  }
+  return { sequence: chars.join(""), applied }
+})()
+
+function documentJson() {
+  return {
+    id: DOCUMENT_ID,
+    file_url: `/api/v1/uploads/consensus-fixture.vcf`,
+    filename: "consensus-fixture.vcf",
+    data_type: "variants",
+    extraction_status: "success",
+    sha256: "f".repeat(64),
+    size_bytes: 256,
+    sample_id: "b0000000-0000-4000-8000-000000000001",
+    uploaded_at: "2026-12-03T00:00:00Z",
+    extraction_preview: null,
+  }
+}
+
+const FAILURE_NOTE =
+  "Requested genome hg19 (grch37) conflicts with the document's declared assembly (grch38)"
+
+function runJson(status: string, notes: string | null = null) {
+  return {
+    id: RUN_ID,
+    project_id: "c0000000-0000-4000-8000-000000000001",
+    tool_name: "variant-consensus",
+    tool_version: "1.0",
+    adapter_id: "reference:ucsc:v1",
+    parameters: {
+      chrom: "chr1",
+      start: REGION_START,
+      end: REGION_END,
+      genome: "hg38",
+    },
+    input_refs: [],
+    output_refs: [],
+    status,
+    started_at: status === "queued" ? null : "2026-12-03T00:00:01Z",
+    finished_at: status === "succeeded" ? "2026-12-03T00:00:02Z" : null,
+    actor_user_id: null,
+    runtime_info:
+      status === "succeeded"
+        ? {
+            counts: { records: 6, applied: 2, skipped: 4 },
+            skipped_reasons: {
+              multi_allelic: 2,
+              symbolic_or_unrepresentable: 1,
+              not_in_region: 1,
+            },
+          }
+        : null,
+    notes: notes ?? (status === "failed" ? FAILURE_NOTE : null),
+    created_at: "2026-12-03T00:00:00Z",
+  }
+}
+
+function artifactPayload() {
+  return {
+    kind: "consensus_sequence",
+    tool: "variant-consensus",
+    tool_version: "1.0",
+    adapter: "reference:ucsc:v1",
+    params: {
+      chrom: "chr1",
+      start: REGION_START,
+      end: REGION_END,
+      region_bp: REGION_END - REGION_START + 1,
+      genome: "hg38",
+      assembly: "grch38",
+      assembly_declared: false,
+      document_id: DOCUMENT_ID,
+      phasing: "none (union GT — any ALT applies)",
+    },
+    reference: {
+      genome: "hg38",
+      accession: "UCSC hg38",
+      source: "ucsc-getData-sequence",
+      source_url: "https://api.genome.ucsc.edu/getData/sequence?...",
+      fetched_at: "2026-12-03T00:00:01Z",
+      response_sha256: "a".repeat(64),
+      cache_key_sha256: "b".repeat(64),
+      cache_hit: false,
+    },
+    consensus_sequence: CONSENSUS.sequence,
+    reference_sequence: REFERENCE,
+    applied: CONSENSUS.applied.map((variant) => ({
+      chrom: "1",
+      pos: variant.pos,
+      ref: variant.ref,
+      alt: variant.alt,
+      line: 1,
+    })),
+    skipped: [
+      {
+        chrom: "1",
+        pos: 1200,
+        ref: "C",
+        alt: "A,T",
+        reason: "multi_allelic",
+        line: 2,
+      },
+      {
+        chrom: "1",
+        pos: 1800,
+        ref: "T",
+        alt: "<DEL>",
+        reason: "symbolic_or_unrepresentable",
+        line: 3,
+      },
+      {
+        chrom: "2",
+        pos: 5,
+        ref: "A",
+        alt: "G",
+        reason: "not_in_region",
+        line: 4,
+      },
+    ],
+    counts: { records: 4, applied: 2, skipped: 3 },
+  }
+}
+
+const EMPTY_LIST = { data: [], count: 0 }
+
+async function mockDocumentAndConsensus(
+  page: Page,
+  options: { runStatuses: string[] },
+) {
+  let runCalls = 0
+  let consensusPosts = 0
+  await page.route(/\/api\/v1\//, (route, request) => {
+    const url = new URL(request.url())
+    const path = url.pathname
+    const _method = request.method()
+
+    if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus`)) {
+      consensusPosts += 1
+      return route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify(runJson("queued")),
+      })
+    }
+    if (path.includes(`/runs/${RUN_ID}/artifacts/${ARTIFACT_ID}`)) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(artifactPayload()),
+      })
+    }
+    if (path.endsWith(`/runs/${RUN_ID}/artifacts`)) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: [
+            {
+              id: ARTIFACT_ID,
+              run_id: RUN_ID,
+              kind: "consensus_sequence",
+              sha256: "c".repeat(64),
+              file_url: `/api/v1/runs/${RUN_ID}/artifacts/${ARTIFACT_ID}`,
+              size_bytes: 4096,
+            },
+          ],
+          count: 1,
+        }),
+      })
+    }
+    if (path.endsWith(`/runs/${RUN_ID}`)) {
+      const body = runJson(
+        options.runStatuses[Math.min(runCalls, options.runStatuses.length - 1)],
+      )
+      runCalls += 1
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(body),
+      })
+    }
+    if (path === `/api/v1/documents/${DOCUMENT_ID}`) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(documentJson()),
+      })
+    }
+    if (path === `/api/v1/documents/${DOCUMENT_ID}/metadata`) {
+      return route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: '"404"',
+      })
+    }
+    if (path === `/api/v1/uploads/consensus-fixture.vcf`) {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/plain",
+        body: "fixture",
+      })
+    }
+    if (path.includes(`/documents/${DOCUMENT_ID}/`)) {
+      // validations, jobs, cross-validation listing — degrade to empty
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(EMPTY_LIST),
+      })
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(EMPTY_LIST),
+    })
+  })
+  return { consensusPosts: () => consensusPosts }
+}
+
+test.use({ storageState: { cookies: [], origins: [] } })
+
+test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
+  page,
+}) => {
+  page.on("pageerror", (err) =>
+    console.log("PAGEERROR:", String(err).slice(0, 900)),
+  )
+  const email = `consensus-happy-${Date.now()}@example.com`
+  await apiRegister(email)
+  await mockDocumentAndConsensus(page, {
+    runStatuses: ["queued", "running", "succeeded", "succeeded"],
+  })
+
+  await page.goto("/login")
+  await page.getByTestId("email-input").fill(email)
+  await page.getByTestId("password-input").fill(password)
+  await page.getByRole("button", { name: "Log In" }).click()
+  await page.waitForURL("/")
+
+  await page.goto(`/documents/${DOCUMENT_ID}`)
+  await expect(page.getByTestId("consensus-panel")).toBeVisible()
+  await expect(page.getByTestId("consensus-genome")).toContainText(
+    "Auto (defaults to hg38)",
+  )
+
+  // queue the run; the panel polls queued → running → succeeded
+  await page.getByTestId("consensus-chrom").fill("chr1")
+  await page.getByTestId("consensus-start").fill(String(REGION_START))
+  await page.getByTestId("consensus-end").fill(String(REGION_END))
+  await page.getByTestId("consensus-run-button").click()
+
+  await expect(page.getByTestId("consensus-run-status")).toContainText(
+    "succeeded",
+    { timeout: 15_000 },
+  )
+
+  // the track renders page 1: ruler rows, coloured bases, markers
+  const track = page.getByTestId("consensus-track")
+  await expect(track).toBeVisible()
+  await expect(track).toContainText("1001") // first row position label
+  await expect(track).toContainText("GT") // region content is visible
+
+  // pagination: 2100 bp → 2 pages of 2,000 bp at 60 bp rows
+  await expect(page.getByText(/Page 1 of 2/)).toBeVisible()
+  const rowStarts = page.getByTestId("track-row-start")
+  await expect(rowStarts.first()).toHaveText(String(REGION_START))
+  await page.getByTestId("track-next-page").click()
+  await expect(page.getByText(/Page 2 of 2/)).toBeVisible()
+  await expect(page.getByTestId("track-next-page")).toBeDisabled()
+  await page.getByTestId("track-previous-page").click()
+  await expect(page.getByText(/Page 1 of 2/)).toBeVisible()
+
+  // reference/consensus toggle: the active side renders as bg-primary
+  await page.getByTestId("reference-view-button").click()
+  await expect(page.getByTestId("reference-view-button")).toHaveClass(
+    /bg-primary/,
+  )
+  await expect(page.getByTestId("consensus-view-button")).not.toHaveClass(
+    /bg-primary/,
+  )
+  await expect(track).toBeVisible()
+  await page.getByTestId("consensus-view-button").click()
+  await expect(page.getByTestId("consensus-view-button")).toHaveClass(
+    /bg-primary/,
+  )
+
+  // skipped records panel with machine-readable reasons
+  const skipPanel = page.getByTestId("skipped-variants-panel")
+  await expect(skipPanel).toBeVisible()
+  await expect(skipPanel).toContainText("multi_allelic")
+  await expect(skipPanel).toContainText("symbolic_or_unrepresentable")
+  await expect(skipPanel).toContainText("not_in_region")
+  await expect(page.getByTestId("skipped-variant-row").first()).toContainText(
+    "Multiple ALT alleles at one site",
+  )
+
+  // a11y scoped to the consensus panel
+  const results = await new AxeBuilder({ page })
+    .include('[data-testid="consensus-panel"]')
+    .analyze()
+  expect(results.violations).toEqual([])
+})
+
+test("consensus: failed run surfaces the failure reason", async ({ page }) => {
+  const email = `consensus-failed-${Date.now()}@example.com`
+  await apiRegister(email)
+  await mockDocumentAndConsensus(page, {
+    runStatuses: ["queued", "failed", "failed"],
+  })
+
+  await page.goto("/login")
+  await page.getByTestId("email-input").fill(email)
+  await page.getByTestId("password-input").fill(password)
+  await page.getByRole("button", { name: "Log In" }).click()
+  await page.waitForURL("/")
+
+  await page.goto(`/documents/${DOCUMENT_ID}`)
+  await page.getByTestId("consensus-run-button").click()
+  await expect(page.getByTestId("consensus-run-status")).toContainText(
+    "failed",
+    { timeout: 15_000 },
+  )
+  await expect(page.getByTestId("consensus-run-error")).toContainText(
+    "conflicts",
+  )
+})

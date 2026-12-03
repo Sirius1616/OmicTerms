@@ -3,7 +3,7 @@ import { createFileRoute, Link as RouterLink } from "@tanstack/react-router"
 import { ArrowLeft, FileText } from "lucide-react"
 import { Suspense } from "react"
 import { AnalyzingIndicator } from "@/components/Common/GenomicsMotif"
-
+import ConsensusPanel from "@/components/Documents/ConsensusPanel"
 import { DocumentChat } from "@/components/Documents/DocumentChat"
 import DocumentMetadataPanel from "@/components/Documents/DocumentMetadataPanel"
 import { DocumentViewer } from "@/components/Documents/DocumentViewer"
@@ -116,6 +116,9 @@ function DocumentDetailContent() {
           />
           <DocumentMetadataPanel documentId={document.id} />
           <ExplanationPanel documentId={document.id} />
+          {document.data_type === "variants" ? (
+            <ConsensusPanel document={document} />
+          ) : null}
         </div>
         <DocumentChat documentId={document.id} />
       </div>

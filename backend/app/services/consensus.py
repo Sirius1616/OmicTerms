@@ -446,6 +446,7 @@ def build_consensus_payload(
             "cache_hit": reference.retrieval["cache_hit"],
         },
         "consensus_sequence": consensus,
+        "reference_sequence": reference.sequence,
         "applied": applied,
         "skipped": skipped,
         "counts": {

@@ -131,6 +131,17 @@ export type CompatibilityReportsPublic = {
     reports?: Array<CompatibilityPairReport>;
 };
 
+/**
+ * One region to reconstruct. ``start``/``end`` are 1-based inclusive;
+ * ``genome`` is optional when the document declares its assembly.
+ */
+export type ConsensusRequest = {
+    chrom: string;
+    start: number;
+    end: number;
+    genome?: (string | null);
+};
+
 export type CoordinateSystem = '0-based' | '1-based' | 'unknown';
 
 export type DatasetMetadataCreate = {
@@ -778,6 +789,13 @@ export type CompatibilityReadCompatibilityData = {
 };
 
 export type CompatibilityReadCompatibilityResponse = (CompatibilityReportsPublic);
+
+export type ConsensusCreateConsensusRunData = {
+    documentId: string;
+    requestBody: ConsensusRequest;
+};
+
+export type ConsensusCreateConsensusRunResponse = (AnalysisRunPublic);
 
 export type DocumentsCreateDocumentData = {
     formData: Body_documents_create_document;

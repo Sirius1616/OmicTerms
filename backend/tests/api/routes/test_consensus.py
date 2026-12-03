@@ -208,6 +208,7 @@ def test_consensus_run_succeeds_end_to_end(
     # chr1:1-30 of the synthetic reference with pos2 C→G applied
     expected = "AGGT" + REFERENCE_30BP[4:30]
     assert payload["consensus_sequence"] == expected
+    assert payload["reference_sequence"] == REFERENCE_30BP
     assert payload["reference"]["genome"] == "hg38"
     assert payload["reference"]["cache_hit"] is False
     assert len(payload["reference"]["response_sha256"]) == 64
