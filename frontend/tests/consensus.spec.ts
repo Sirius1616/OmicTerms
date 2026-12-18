@@ -1,6 +1,11 @@
 import AxeBuilder from "@axe-core/playwright"
 import { expect, type Page, test } from "@playwright/test"
 
+import {
+  consensusMarkerOffsets,
+  referenceMarkerOffsets,
+} from "../src/components/Documents/consensusOffsets"
+
 // Story 68-B — Level 1 genomics track on the document page: consensus form,
 // run lifecycle (queued → succeeded), base-coloured track with ruler and
 // variant markers, 2,000 bp pagination at 60 bp rows, reference/consensus
@@ -420,4 +425,32 @@ test("consensus: failed run surfaces the failure reason", async ({ page }) => {
   await expect(page.getByTestId("consensus-run-error")).toContainText(
     "conflicts",
   )
+})
+
+// Issue 112: marker positions after a length-changing indel. Consensus
+// markers shift by the net length change of earlier applied indels; a
+// variant's own indel does not shift its own marker, and reference-view
+// markers never shift. Pure helper test — no page needed.
+test("consensus marker offsets shift after indels, reference offsets do not", () => {
+  const regionStart = 1001
+  const applied = [
+    { pos: 1010, ref: "A", alt: "ATTTT" }, // +4 insertion
+    { pos: 1020, ref: "ACG", alt: "A" }, // -2 deletion
+    { pos: 1030, ref: "C", alt: "T" }, // SNV after net +2 shift
+  ]
+  expect(referenceMarkerOffsets(applied, regionStart)).toEqual([9, 19, 29])
+  expect(consensusMarkerOffsets(applied, regionStart)).toEqual([9, 23, 31])
+
+  // Deletion first: downstream markers shift back.
+  const deletionFirst = [
+    { pos: 1005, ref: "ACGT", alt: "A" }, // -3 deletion
+    { pos: 1015, ref: "G", alt: "A" },
+  ]
+  expect(consensusMarkerOffsets(deletionFirst, regionStart)).toEqual([4, 11])
+  expect(referenceMarkerOffsets(deletionFirst, regionStart)).toEqual([4, 14])
+
+  // Input order does not matter; offsets come back in position order.
+  expect(consensusMarkerOffsets([...applied].reverse(), regionStart)).toEqual([
+    9, 23, 31,
+  ])
 })

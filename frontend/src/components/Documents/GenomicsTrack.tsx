@@ -3,10 +3,14 @@ import { useMemo, useState } from "react"
 
 import { EmptyState } from "@/components/Common/EmptyState"
 import ChemistrySummary from "@/components/Documents/ChemistrySummary"
+import {
+  consensusMarkerOffsets,
+  referenceMarkerOffsets,
+} from "@/components/Documents/consensusOffsets"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import type { AppliedVariant, ConsensusArtifact } from "@/services/consensus"
+import type { ConsensusArtifact } from "@/services/consensus"
 
 const BASE_ROW_LENGTH = 60
 const BASES_PER_PAGE = 2_000
@@ -45,12 +49,14 @@ export default function GenomicsTrack({
 
   // Positions (relative to the region start, 0-based) where an applied
   // variant begins — used to draw the variant markers under the bases.
+  // Consensus markers account for earlier applied indel length changes;
+  // reference markers stay in reference coordinates (issue 112).
   const appliedOffsets = useMemo(
     () =>
-      artifact.applied.map(
-        (variant: AppliedVariant) => variant.pos - regionStart,
-      ),
-    [artifact.applied, regionStart],
+      view === "consensus"
+        ? consensusMarkerOffsets(artifact.applied, regionStart)
+        : referenceMarkerOffsets(artifact.applied, regionStart),
+    [artifact.applied, regionStart, view],
   )
 
   const pageCount = Math.max(1, Math.ceil(sequence.length / BASES_PER_PAGE))

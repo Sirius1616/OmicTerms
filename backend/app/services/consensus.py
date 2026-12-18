@@ -330,7 +330,14 @@ def classify_and_apply(
             continue
         in_region.append(record)
 
-    sequence = list(reference.upper())
+    # Rebuild the consensus from slices of the *original* reference plus
+    # each applied ALT. Offsets are reference coordinates, so a
+    # length-changing indel must never shift where later records land, and
+    # the REF check always compares against the original reference — never
+    # against an already-mutated sequence (issue 112).
+    reference_upper = reference.upper()
+    parts: list[str] = []
+    cursor = 0  # next unconsumed offset into the reference
     applied: list[dict[str, Any]] = []
     prev_end0: int | None = None
     for record in in_region:
@@ -340,11 +347,13 @@ def classify_and_apply(
         if prev_end0 is not None and record_start0 < prev_end0:
             skip(record, "overlaps_previous")
             continue
-        observed = "".join(sequence[offset : offset + len(record.ref)])
+        observed = reference_upper[offset : offset + len(record.ref)]
         if observed != record.ref:
             skip(record, "ref_mismatch")
             continue
-        sequence[offset : offset + len(record.ref)] = list(record.alt)
+        parts.append(reference_upper[cursor:offset])
+        parts.append(record.alt)
+        cursor = offset + len(record.ref)
         prev_end0 = record_end0
         applied.append(
             {
@@ -355,7 +364,8 @@ def classify_and_apply(
                 "line": record.line_number,
             }
         )
-    return "".join(sequence), applied, skipped
+    parts.append(reference_upper[cursor:])
+    return "".join(parts), applied, skipped
 
 
 def header_contig_lengths(document: Document) -> dict[str, int]:

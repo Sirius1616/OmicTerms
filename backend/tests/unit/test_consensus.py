@@ -252,3 +252,217 @@ def test_validate_region_rejects_bad_contig_and_sizes():
         validate_region("chr7", 100, 99)
     with pytest.raises(ConsensusInputError, match="cap"):
         validate_region("chr7", 1, 50_001)
+
+
+# --- Issue 112: indel offset must not corrupt downstream variants ---
+# A length-changing indel shifts consensus coordinates but not reference
+# coordinates. Every record after an indel must still be REF-checked
+# against, and applied at, its original reference position.
+
+
+def test_insertion_then_snv_applies_at_reference_position():
+    reference = "ACGTACGTAC"
+    records = [
+        _record("7", 2, "C", "CGGG"),  # +3 insertion
+        _record("7", 7, "G", "T"),  # downstream SNV
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, records, "chr7"
+    )
+    assert skipped == []
+    assert [entry["pos"] for entry in applied] == [2, 7]
+    assert consensus == "ACGGGGTACTTAC"
+    assert len(consensus) == 13
+
+
+def test_deletion_then_snv_applies_at_reference_position():
+    reference = "ACGTACGTAC"
+    records = [
+        _record("7", 2, "CGT", "C"),  # -2 deletion
+        _record("7", 7, "G", "T"),
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, records, "chr7"
+    )
+    assert skipped == []
+    assert [entry["pos"] for entry in applied] == [2, 7]
+    assert consensus == "ACACTTAC"
+    assert len(consensus) == 8
+
+
+def test_deletion_then_insertion_applies_at_reference_position():
+    reference = "ACGTACGTAC"
+    records = [
+        _record("7", 2, "CGT", "C"),  # -2 deletion
+        _record("7", 7, "G", "GTTT"),  # +3 insertion downstream
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, records, "chr7"
+    )
+    assert skipped == []
+    assert [entry["pos"] for entry in applied] == [2, 7]
+    assert consensus == "ACACGTTTTAC"
+    assert len(consensus) == 11
+
+
+def test_snv_insertion_snv_chain():
+    reference = "ACGTACGTAC"
+    records = [
+        _record("7", 1, "A", "T"),
+        _record("7", 3, "G", "GGG"),  # +2 insertion
+        _record("7", 8, "T", "A"),
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, records, "chr7"
+    )
+    assert skipped == []
+    assert [entry["pos"] for entry in applied] == [1, 3, 8]
+    assert consensus == "TCGGGTACGAAC"
+    assert len(consensus) == 12
+
+
+def test_multiple_indels_cumulative_shift():
+    reference = "ACGTACGTAC"
+    records = [
+        _record("7", 2, "C", "CTT"),  # +2
+        _record("7", 5, "ACG", "A"),  # -2
+        _record("7", 9, "A", "AGGGG"),  # +4
+        _record("7", 10, "C", "T"),  # SNV after net +4 shift
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, records, "chr7"
+    )
+    assert skipped == []
+    assert [entry["pos"] for entry in applied] == [2, 5, 9, 10]
+    assert consensus == "ACTTGTATAGGGGT"
+    assert len(consensus) == 14
+
+
+def test_coincidental_match_does_not_silently_corrupt_neighbour():
+    # Audit probe: after a +1 insertion at pos 2, the base shifted into the
+    # pos-7 offset coincides with the SNV's REF (both C). The old in-place
+    # code applied the SNV to reference pos 6 and left pos 7 untouched.
+    reference = "ACGTTCCGTACGTACGTACG"
+    records = [
+        _record("7", 2, "C", "CT"),  # +1 insertion
+        _record("7", 7, "C", "A"),  # SNV: reference pos 7, not pos 6
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 20, records, "chr7"
+    )
+    assert skipped == []
+    assert [entry["pos"] for entry in applied] == [2, 7]
+    assert consensus == "ACTGTTCAGTACGTACGTACG"
+    assert consensus[6] == "C"  # reference pos 6 unchanged
+    assert consensus[7] == "A"  # reference pos 7 changed, shifted by +1
+
+
+def test_ref_check_after_indel_uses_original_reference():
+    reference = "ACGTACGTAC"
+    records = [
+        _record("7", 2, "C", "CGGG"),  # +3 insertion
+        _record("7", 7, "A", "T"),  # reference pos 7 is G: genuine mismatch
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, records, "chr7"
+    )
+    assert [entry["pos"] for entry in applied] == [2]
+    assert [entry["reason"] for entry in skipped] == ["ref_mismatch"]
+    assert consensus == "ACGGGGTACGTAC"
+
+
+def test_tp53_shaped_case_applies_four_of_five():
+    # Synthetic TP53-shaped case from the consensus audit: het SNV, +4
+    # insertion, -2 deletion, het SNV, hom-ref over a 1001 bp region.
+    # Expected: 4 applied, 1 skipped (no_alt_genotype), 1003 bp consensus.
+    region_start = 7_676_500  # 1-based inclusive; region is 1001 bp
+    state = 12345
+    chars = []
+    for _ in range(1001):
+        state = (state * 1103515245 + 12345) % 2**31
+        chars.append("ACGT"[(state >> 16) % 4])
+    reference = "".join(chars)
+
+    def offset(pos: int) -> int:
+        return pos - region_start
+
+    def other_base(base: str) -> str:
+        return "ACGT"[("ACGT".index(base) + 1) % 4]
+
+    snv1_pos, ins_pos, del_pos, snv2_pos, homref_pos = (
+        7_676_600,
+        7_676_800,
+        7_677_000,
+        7_677_200,
+        7_677_300,
+    )
+    records = [
+        _record(
+            "17",
+            snv1_pos,
+            reference[offset(snv1_pos)],
+            other_base(reference[offset(snv1_pos)]),
+            has_gt=True,
+            carries_alt=True,
+        ),
+        _record(
+            "17",
+            ins_pos,
+            reference[offset(ins_pos)],
+            reference[offset(ins_pos)] + "TTTT",  # +4 insertion
+            has_gt=True,
+            carries_alt=True,
+        ),
+        _record(
+            "17",
+            del_pos,
+            reference[offset(del_pos) : offset(del_pos) + 3],
+            reference[offset(del_pos)],  # -2 deletion
+            has_gt=True,
+            carries_alt=True,
+        ),
+        _record(
+            "17",
+            snv2_pos,
+            reference[offset(snv2_pos)],
+            other_base(reference[offset(snv2_pos)]),
+            has_gt=True,
+            carries_alt=True,
+        ),
+        _record(
+            "17",
+            homref_pos,
+            reference[offset(homref_pos)],
+            other_base(reference[offset(homref_pos)]),
+            has_gt=True,
+            carries_alt=False,
+        ),
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference,
+        region_start - 1,
+        region_start - 1 + 1001,
+        records,
+        "chr17",
+    )
+    assert [entry["pos"] for entry in applied] == [
+        snv1_pos,
+        ins_pos,
+        del_pos,
+        snv2_pos,
+    ]
+    assert [(entry["pos"], entry["reason"]) for entry in skipped] == [
+        (homref_pos, "no_alt_genotype")
+    ]
+    assert len(consensus) == 1003
+    # Each ALT landed at its reference offset plus the net shift of the
+    # indels before it (+4 after the insertion, +2 after the deletion).
+    assert consensus[offset(snv1_pos)] == other_base(reference[offset(snv1_pos)])
+    ins_at = offset(ins_pos)
+    assert consensus[ins_at : ins_at + 5] == reference[ins_at] + "TTTT"
+    del_at = offset(del_pos) + 4
+    assert consensus[del_at] == reference[offset(del_pos)]
+    assert consensus[del_at + 1] == reference[offset(del_pos) + 3]
+    snv2_at = offset(snv2_pos) + 2
+    assert consensus[snv2_at] == other_base(reference[offset(snv2_pos)])
+    assert consensus[offset(homref_pos) + 2] == reference[offset(homref_pos)]
