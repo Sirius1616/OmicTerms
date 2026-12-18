@@ -14,7 +14,12 @@ import {
 import type { ProvenanceEventPublic } from "@/client"
 import { StatusBadge } from "@/components/Common/StatusBadge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { formatDate, formatRelativeTime, formatTime } from "@/utils/format"
+import {
+  formatDate,
+  formatRelativeTime,
+  formatTime,
+  parseServerDate,
+} from "@/utils/format"
 
 /** Categories derived from the backend's closed action registry prefixes. */
 export const ACTION_CATEGORIES = [
@@ -146,7 +151,7 @@ export function eventHref(event: ProvenanceEventPublic): string | undefined {
 }
 
 function dayKey(timestamp: string): string {
-  const date = new Date(timestamp)
+  const date = parseServerDate(timestamp)
   const today = new Date()
   const yesterday = new Date(today)
   yesterday.setDate(today.getDate() - 1)

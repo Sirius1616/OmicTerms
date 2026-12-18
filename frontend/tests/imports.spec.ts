@@ -118,12 +118,13 @@ test("imports: GEO form validates and runs pending to succeeded with links", asy
   await expect(page.getByTestId("import-repo-pride")).toContainText("planned")
   await expect(page.getByTestId("import-tab")).toBeVisible()
 
-  // invalid accession is blocked client-side (no POST fired)
+  // invalid accession is blocked client-side: inline error, submit
+  // disabled, and no POST fired (issue 108)
   await page.getByTestId("import-accession").fill("rna-seq-study")
-  await page.getByTestId("import-submit").click()
   await expect(page.getByTestId("import-form-error")).toContainText(
     "GEO accessions look like GSE100001",
   )
+  await expect(page.getByTestId("import-submit")).toBeDisabled()
   expect(await page.evaluate(() => window.importPostCount())).toBe(0)
 
   // valid accession queues the import; the table polls to succeeded

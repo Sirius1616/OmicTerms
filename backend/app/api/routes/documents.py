@@ -54,7 +54,7 @@ def _validation_counts_map(
     runs = session.exec(
         select(ValidationRun)
         .where(col(ValidationRun.document_id).in_(doc_ids))
-        .order_by(col(ValidationRun.started_at).desc())
+        .order_by(col(ValidationRun.started_at).desc(), col(ValidationRun.id))
     ).all()
     latest: dict[uuid.UUID, uuid.UUID] = {}
     for run in runs:
@@ -277,7 +277,7 @@ def read_documents(
         select(func.count()).select_from(query.subquery())
     ).one()
     statement = (
-        query.order_by(col(Document.uploaded_at).desc())
+        query.order_by(col(Document.uploaded_at).desc(), col(Document.id))
         .offset(filters.skip)
         .limit(filters.limit)
     )

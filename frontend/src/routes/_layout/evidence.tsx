@@ -76,15 +76,29 @@ function EvidencePage() {
           ) : (
             <EmptyState
               icon={Network}
-              title="No evidence structure yet"
-              body="The map shows your real projects, samples, and uploaded documents. Create a project, then upload linked documents under a sample to grow the graph. Nothing is shown here until real records exist."
+              title={
+                evidence.isError
+                  ? "Could not load your evidence graph"
+                  : "No evidence structure yet"
+              }
+              body={
+                evidence.isError
+                  ? "The graph request failed — your records are safe. Retry to load the map."
+                  : "The map shows your real projects, samples, and uploaded documents. Create a project, then upload linked documents under a sample to grow the graph. Nothing is shown here until real records exist."
+              }
               action={
-                <Button size="sm" asChild>
-                  <Link to="/documents">
-                    <FileText className="mr-1.5 size-3.5" />
-                    Go to Data Sources
-                  </Link>
-                </Button>
+                evidence.isError ? (
+                  <Button size="sm" onClick={evidence.retry}>
+                    Retry
+                  </Button>
+                ) : (
+                  <Button size="sm" asChild>
+                    <Link to="/documents">
+                      <FileText className="mr-1.5 size-3.5" />
+                      Go to Data Sources
+                    </Link>
+                  </Button>
+                )
               }
             />
           )}

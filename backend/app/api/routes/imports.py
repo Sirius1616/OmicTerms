@@ -105,10 +105,18 @@ def _execute_queued_import(
 
             extraction_job = enqueue_extraction_job(session, document.id)
             process_job(session, extraction_job.id)
-        except Exception:  # noqa: BLE001 - failures are recorded on the job
+        except Exception as exc:  # noqa: BLE001 - recorded on the job below
             import traceback
 
             print("IMPORT-EXEC-ERR", traceback.format_exc()[:1500])
+            # Honest terminal state (issue 108): without this the job and
+            # import stayed "running" forever. fail_job only transitions
+            # pending/running jobs, so a succeeded import is never flipped
+            # by a later extraction failure.
+            session.rollback()
+            import_jobs_service.fail_job(
+                session, job.id, f"Import failed: {exc}"[:2000]
+            )
             return
 
 
@@ -158,6 +166,9 @@ def create_import(
 def list_imports(
     session: SessionDep, current_user: CurrentUser
 ) -> RepositoryImportsPublic:
+    # Unstick imports orphaned by restarts before reporting status, so the
+    # UI never shows a perpetual fetching spinner (issue 108).
+    import_jobs_service.recover_stale_import_jobs(session)
     imports = session.exec(
         select(RepositoryImport)
         .where(RepositoryImport.owner_id == current_user.id)

@@ -53,6 +53,26 @@ AUTO_EDGES = {
 MANUAL_RELATIONS = {EvidenceRelation.supports, EvidenceRelation.contradicts}
 
 
+def _safe_uuid(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _ensure_project_edge(
+    session: Session, node: EvidenceNode, project_id: uuid.UUID
+) -> None:
+    """belongs_to edge to the project node so unlinked records stay reachable."""
+    project = session.get(Project, project_id)
+    if project is None:
+        return
+    project_node = _ensure_node(
+        session, project.id, EvidenceEntityType.project, project.id, project.name
+    )
+    _ensure_edge(session, node.id, project_node.id, EvidenceRelation.belongs_to)
+
+
 def get_node(
     session: Session, entity_type: EvidenceEntityType, record_id: uuid.UUID
 ) -> EvidenceNode | None:
@@ -279,10 +299,12 @@ def materialise_run(session: Session, run) -> EvidenceNode | None:
     run_node = _ensure_node(
         session, run.project_id, EvidenceEntityType.run, run.id, run.tool_name
     )
+    _ensure_project_edge(session, run_node, run.project_id)
     for ref in run.input_refs or []:
-        document_node = get_node(
-            session, EvidenceEntityType.document, uuid.UUID(str(ref.get("document_id")))
-        )
+        document_id = _safe_uuid(ref.get("document_id")) if isinstance(ref, dict) else None
+        if document_id is None:
+            continue
+        document_node = get_node(session, EvidenceEntityType.document, document_id)
         if not document_node:
             continue
         evidence_ref = {"sha256": ref.get("sha256")} if ref.get("sha256") else None
@@ -305,9 +327,10 @@ def materialise_run_outputs(session: Session, run) -> None:
         document_id = ref.get("document_id")
         if not document_id:
             continue
-        document_node = get_node(
-            session, EvidenceEntityType.document, uuid.UUID(str(document_id))
-        )
+        parsed_id = _safe_uuid(document_id)
+        if parsed_id is None:
+            continue
+        document_node = get_node(session, EvidenceEntityType.document, parsed_id)
         if not document_node:
             continue
         evidence_ref = {"sha256": ref.get("sha256")} if ref.get("sha256") else None
@@ -345,19 +368,19 @@ def materialise_finding(session: Session, finding) -> EvidenceNode:
         finding.id,
         finding.title,
     )
+    _ensure_project_edge(session, node, finding.project_id)
     rows = session.exec(
         select(FindingEvidence).where(col(FindingEvidence.finding_id) == finding.id)
     ).all()
     for row in rows:
         target_node = None
+        target_id = _safe_uuid(row.target_id)
+        if target_id is None:
+            continue
         if row.target_type == FindingEvidenceTarget.document:
-            target_node = get_node(
-                session, EvidenceEntityType.document, uuid.UUID(row.target_id)
-            )
+            target_node = get_node(session, EvidenceEntityType.document, target_id)
         elif row.target_type == FindingEvidenceTarget.run:
-            target_node = get_node(
-                session, EvidenceEntityType.run, uuid.UUID(row.target_id)
-            )
+            target_node = get_node(session, EvidenceEntityType.run, target_id)
         elif row.target_type == FindingEvidenceTarget.graph_edge:
             target_node = _node_for_edge(session, row.target_id)
         if target_node is None:

@@ -306,3 +306,36 @@ def test_document_list_reports_latest_validation_counts(upload_env, client, sess
     assert listed["validation_warning_count"] == 1
     detail = client.get(f"/api/v1/documents/{document_id}", headers=owner).json()
     assert detail["validation_error_count"] == 2
+
+
+def test_document_list_limit_contract_and_no_silent_truncation(
+    upload_env, client, session
+):
+    """Issue 108: dashboard/graph requested limit=500 (422, cap is 100) and
+    the documents page sent no limit (backend default 5 truncates)."""
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    for index in range(6):
+        response = client.post(
+            "/api/v1/documents/",
+            files={
+                "file": (
+                    f"doc-{index}.tsv",
+                    b"gene\tS1\nTP53\t1.0\n",
+                    "text/plain",
+                )
+            },
+            data={"sample_id": sample_id},
+            headers=owner,
+        )
+        assert response.status_code == 201, response.text
+
+    listed = client.get("/api/v1/documents/?limit=100", headers=owner)
+    assert listed.status_code == 200
+    assert listed.json()["count"] == 6
+    assert len(listed.json()["data"]) == 6
+
+    # The cap the frontend must respect: anything above 100 is a 422, which
+    # is why callers must never request 500.
+    over_cap = client.get("/api/v1/documents/?limit=500", headers=owner)
+    assert over_cap.status_code == 422

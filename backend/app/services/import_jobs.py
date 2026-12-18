@@ -1,7 +1,7 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.models import (
     ExternalRepoType,
@@ -129,3 +129,46 @@ def get_import_owned(
     if imp is None or imp.owner_id != owner_id:
         return None
     return imp
+
+
+STALE_IMPORT_SECONDS = 1800
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def recover_stale_import_jobs(
+    session: Session, *, max_age_seconds: int = STALE_IMPORT_SECONDS
+) -> int:
+    """Fail import jobs orphaned in pending/running (issue 108).
+
+    Execution is in-process, so a restart/redeploy mid-import used to leave
+    the row running forever — the UI then showed a perpetual fetching
+    spinner. Legit GEO imports are bounded (HTTP timeouts, size cap), so
+    anything active beyond the window is interrupted, not slow. Returns
+    how many jobs were transitioned to failed.
+    """
+    cutoff = datetime.now(UTC) - timedelta(seconds=max_age_seconds)
+    active = session.exec(
+        select(ImportJob).where(
+            col(ImportJob.status).in_(
+                [ImportJobStatus.pending, ImportJobStatus.running]
+            )
+        )
+    ).all()
+    recovered = 0
+    for job in active:
+        started = job.started_at or job.created_at
+        if (
+            started is not None
+            and _as_utc(started) < cutoff
+            and fail_job(
+                session,
+                job.id,
+                "Import interrupted before completion (server restart or "
+                "timeout). Please retry the import.",
+            )
+        ):
+            recovered += 1
+    return recovered

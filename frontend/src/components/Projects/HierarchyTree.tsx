@@ -38,6 +38,7 @@ import useCustomToast from "@/hooks/useCustomToast"
 import { documentsApi } from "@/services/documents"
 import { hierarchyApi } from "@/services/hierarchy"
 import { handleError } from "@/utils"
+import { parseServerDate } from "@/utils/format"
 
 type EntityLevel = "project" | "experiment" | "sample"
 
@@ -520,7 +521,7 @@ function ProjectRow({
 }
 
 function formatDateSafe(value: string): string {
-  return new Date(value).toLocaleDateString(undefined, {
+  return parseServerDate(value).toLocaleDateString(undefined, {
     year: "numeric",
     month: "short",
     day: "numeric",
