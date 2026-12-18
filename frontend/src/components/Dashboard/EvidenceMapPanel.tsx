@@ -6,12 +6,14 @@ import { Panel } from "@/components/Common/Panel"
 import { EvidenceGraph } from "@/components/Evidence/EvidenceGraph"
 import { Button } from "@/components/ui/button"
 import type { DashboardFixtures } from "@/fixtures/dashboard"
+import { useEvidenceGraph } from "@/hooks/useEvidenceGraph"
 
 interface EvidenceMapPanelProps {
   fixtures: DashboardFixtures | null
 }
 
 export function EvidenceMapPanel({ fixtures }: EvidenceMapPanelProps) {
+  const evidence = useEvidenceGraph()
   return (
     <Panel
       title="Multi-Omics Evidence Map"
@@ -19,23 +21,26 @@ export function EvidenceMapPanel({ fixtures }: EvidenceMapPanelProps) {
       icon={<Network className="size-4 text-muted-foreground" />}
       className="xl:col-span-8"
     >
-      {fixtures ? (
+      {evidence.graph ? (
+        <EvidenceGraph graph={evidence.graph} notice={evidence.notice} />
+      ) : fixtures ? (
         <EvidenceGraph graph={fixtures.graph} notice={fixtures.notice} />
       ) : (
-        <div className="flex flex-col gap-3">
-          <EvidenceGraph graph={null} />
-          <EmptyState
-            icon={Network}
-            compact
-            title="Your evidence graph will appear here"
-            body="Once datasets are linked, this map will show how data, analysis runs, and findings connect. Planned for milestone M3."
-            action={
-              <Button size="sm" asChild>
-                <Link to="/documents">Go to Data Sources</Link>
-              </Button>
-            }
-          />
-        </div>
+        <EmptyState
+          icon={Network}
+          compact
+          title={
+            evidence.isLoading
+              ? "Loading your evidence graph…"
+              : "No evidence structure yet"
+          }
+          body="Create a project and upload documents under a sample — the map is built from your real projects, samples, documents, runs, and findings."
+          action={
+            <Button size="sm" asChild>
+              <Link to="/documents">Go to Data Sources</Link>
+            </Button>
+          }
+        />
       )}
     </Panel>
   )

@@ -25,7 +25,7 @@ const STAGE_NOTES: { title: string; body: string }[] = [
   },
   {
     title: "Analysis runs",
-    body: "Results derived from the data by a tool, with its inputs recorded. Landing with the Analysis milestone.",
+    body: "Results derived from the data by a tool, with its inputs and checksums recorded.",
   },
   {
     title: "Findings",
@@ -138,10 +138,9 @@ function EvidencePage() {
             </dl>
             <p className="mt-3 flex items-start gap-2 rounded-lg border border-dashed bg-muted/30 p-2 text-[11px] text-muted-foreground">
               <ServerCrash className="mt-0.5 size-3.5 shrink-0" />
-              Analysis runs and findings are not yet modelled in the backend, so
-              they never appear in the real graph. Dev fixtures (preview mode)
-              remain clearly labelled synthetic data, never mixed with real
-              records.
+              Every node and edge comes from a real record and a real foreign
+              key — nothing is inferred. Dev fixtures (preview mode) remain
+              clearly labelled synthetic data, never mixed with real records.
             </p>
           </Panel>
         </div>

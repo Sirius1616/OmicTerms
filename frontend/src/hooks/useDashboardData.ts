@@ -57,7 +57,7 @@ export function useDashboardData() {
 
   const documentsQuery = useQuery({
     queryKey: ["documents"],
-    queryFn: () => documentsApi.listDocuments(),
+    queryFn: () => documentsApi.listDocuments({ limit: 500 }),
   })
 
   const projectsQuery = useQuery({
@@ -113,6 +113,20 @@ export function useDashboardData() {
 
   const fixtures = fixturesQuery.data ?? null
 
+  // Real integrity metrics from the fetched records (audit #103) — these
+  // were hardcoded 0/null with "lands in M2" copy while checksums and
+  // validation already existed.
+  const checksummed = documents.filter((document) => document.sha256).length
+  const validated = documents.filter(
+    (document) => document.validation_error_count != null,
+  )
+  const withErrors = validated.filter(
+    (document) => (document.validation_error_count ?? 0) > 0,
+  ).length
+  const findingsWithEvidence = findingsPanel.filter(
+    (row) => (row.finding.evidence?.length ?? 0) > 0,
+  ).length
+
   const integrity: Record<string, IntegrityMetric> = {
     checksums: fixtures
       ? {
@@ -122,20 +136,30 @@ export function useDashboardData() {
           context: "fixture data",
         }
       : {
-          value: 0,
-          numerator: 0,
-          denominator: documentCount,
-          context: "checksums recorded on upload",
+          value: checksummed,
+          numerator: checksummed,
+          denominator: documents.length,
+          context: "SHA-256 recorded on upload",
         },
     validationRuns: fixtures
       ? { value: fixtures.integrity.validationRuns, context: "fixture data" }
-      : { value: null, context: "validation runs recorded on document" },
+      : {
+          value: validated.length,
+          context: `${withErrors} with errors · ${
+            documents.length - validated.length
+          } not validated`,
+        },
     provenanceCoverage: fixtures
       ? {
           value: fixtures.integrity.provenanceCoverage,
           context: "fixture data",
         }
-      : { value: null, context: "provenance coverage tracking planned" },
+      : findingsPanel.length
+        ? {
+            value: findingsWithEvidence / findingsPanel.length,
+            context: `${findingsWithEvidence} of ${findingsPanel.length} findings cite evidence`,
+          }
+        : { value: null, context: "no findings yet" },
   }
 
   return {

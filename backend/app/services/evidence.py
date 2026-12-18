@@ -28,12 +28,14 @@ import uuid
 from sqlmodel import Session, col, select
 
 from app.models import (
+    AnalysisRun,
     Document,
     EvidenceEdge,
     EvidenceEntityType,
     EvidenceNode,
     EvidenceRelation,
     Experiment,
+    Finding,
     FindingEvidence,
     FindingEvidenceRole,
     FindingEvidenceTarget,
@@ -406,6 +408,47 @@ def remove_finding_node(session: Session, finding_id: uuid.UUID) -> None:
 #  ----------  GRAPH QUERY  ----------
 
 
+def backfill_project_graph(session: Session, project_id: uuid.UUID) -> None:
+    """Materialise nodes/edges for records that predate the hooks.
+
+    Audit #103: the Evidence Graph rendered empty for a workspace full of
+    real records — anything created before the materialisation hooks (or
+    via import/seed paths that skip them) had no mirror rows. Every ensure
+    here is idempotent and derived from a real foreign key, so running it
+    on graph read is safe and self-healing.
+    """
+    project = session.get(Project, project_id)
+    if project is None:
+        return
+    ensure_project_node(session, project)
+    experiments = session.exec(
+        select(Experiment).where(col(Experiment.project_id) == project_id)
+    ).all()
+    for experiment in experiments:
+        ensure_experiment_node(session, experiment)
+        samples = session.exec(
+            select(Sample).where(col(Sample.experiment_id) == experiment.id)
+        ).all()
+        for sample in samples:
+            ensure_sample_node(session, sample)
+            documents = session.exec(
+                select(Document).where(col(Document.sample_id) == sample.id)
+            ).all()
+            for document in documents:
+                materialise_document(session, document, project_id=project_id)
+    runs = session.exec(
+        select(AnalysisRun).where(col(AnalysisRun.project_id) == project_id)
+    ).all()
+    for run in runs:
+        materialise_run(session, run)
+        materialise_run_outputs(session, run)
+    findings = session.exec(
+        select(Finding).where(col(Finding.project_id) == project_id)
+    ).all()
+    for finding in findings:
+        materialise_finding(session, finding)
+
+
 def build_project_graph(
     session: Session, project_id: uuid.UUID, depth: int | None = None
 ) -> tuple[list[EvidenceNode], list[EvidenceEdge], bool]:
@@ -417,6 +460,7 @@ def build_project_graph(
     only, 1 = +experiments, 2 = +samples, 3 = +documents & sources).
     Edges are returned only when both endpoints are in the kept node set.
     """
+    backfill_project_graph(session, project_id)
     all_nodes = session.exec(
         select(EvidenceNode)
         .where(col(EvidenceNode.project_id) == project_id)

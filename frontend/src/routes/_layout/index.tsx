@@ -55,7 +55,8 @@ function Dashboard() {
         error={isError}
         onRetry={retry}
         counts={dashboard.counts}
-        integrityTotal={dashboard.counts.documents}
+        integrity={dashboard.integrity}
+        findingsCount={dashboard.findingsPanel.length}
         fixtures={dashboard.fixtures}
       />
 

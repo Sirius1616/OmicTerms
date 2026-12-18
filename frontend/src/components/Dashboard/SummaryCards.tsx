@@ -11,6 +11,7 @@ import {
 import { MetricCard } from "@/components/Common/MetricCard"
 import { Button } from "@/components/ui/button"
 import type { DashboardFixtures } from "@/fixtures/dashboard"
+import type { IntegrityMetric } from "@/hooks/useDashboardData"
 
 interface SummaryCardsProps {
   loading: boolean
@@ -24,7 +25,8 @@ interface SummaryCardsProps {
     extracting: number
     failed: number
   }
-  integrityTotal: number
+  integrity: Record<string, IntegrityMetric>
+  findingsCount: number
   fixtures: DashboardFixtures | null
 }
 
@@ -33,7 +35,8 @@ export function SummaryCards({
   error,
   onRetry,
   counts,
-  integrityTotal,
+  integrity,
+  findingsCount,
   fixtures,
 }: SummaryCardsProps) {
   if (error) {
@@ -100,8 +103,11 @@ export function SummaryCards({
         <MetricCard
           label="Data integrity"
           icon={ShieldCheck}
-          state="unavailable"
-          unavailableReason={`Validation engine lands in M2 (${integrityTotal} files pending)`}
+          state={loading ? "loading" : "value"}
+          value={`${integrity.checksums.numerator ?? 0} / ${
+            integrity.checksums.denominator ?? 0
+          }`}
+          context={`checksums recorded · ${integrity.validationRuns.context}`}
         />
       )}
 
@@ -127,8 +133,13 @@ export function SummaryCards({
         <MetricCard
           label="Key findings"
           icon={Target}
-          state="empty"
-          context="No findings yet — findings will link claims to their evidence."
+          state={loading ? "loading" : findingsCount ? "value" : "empty"}
+          value={findingsCount || undefined}
+          context={
+            findingsCount
+              ? integrity.provenanceCoverage.context
+              : "No findings yet — findings link claims to their evidence."
+          }
           footer={
             <Button
               variant="link"
@@ -136,7 +147,7 @@ export function SummaryCards({
               className="h-auto p-0 text-xs"
               asChild
             >
-              <Link to="/evidence">About evidence</Link>
+              <Link to="/findings">Inspect findings</Link>
             </Button>
           }
         />

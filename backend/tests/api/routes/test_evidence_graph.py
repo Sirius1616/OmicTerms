@@ -442,3 +442,27 @@ def test_ac1_two_documents_one_run_and_finding_show_typed_nodes_and_edges(
         edge[2] == "supports" or edge[2] == "contradicts" for edge in edges
     )
 
+
+
+def test_graph_backfills_records_created_without_hooks(upload_env, client, session):
+    """Audit #103: pre-hook/imported records must still appear in the graph."""
+    headers = _user(client, session, prefix="evid-backfill")
+    project_id, _experiment_id, sample_id = _make_hierarchy(client, headers)
+    _upload_doc(client, headers, sample_id)
+
+    # Simulate records that predate materialisation: wipe mirror rows.
+    for edge in session.exec(select(EvidenceEdge)).all():
+        session.delete(edge)
+    for node in session.exec(select(EvidenceNode)).all():
+        session.delete(node)
+    session.commit()
+    assert session.exec(select(EvidenceNode)).all() == []
+
+    body = _get_graph(client, headers, project_id).json()
+    assert {node["entity_type"] for node in body["nodes"]} == {
+        "project",
+        "experiment",
+        "sample",
+        "document",
+    }
+    assert len(body["edges"]) == 3
