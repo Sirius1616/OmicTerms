@@ -3,7 +3,7 @@
 import type { CancelablePromise } from './core/CancelablePromise';
 import { OpenAPI } from './core/OpenAPI';
 import { request as __request } from './core/request';
-import type { AuthLoginAccessTokenData, AuthLoginAccessTokenResponse, AuthTestTokenResponse, AuthRecoverPasswordData, AuthRecoverPasswordResponse, AuthResetPasswordData, AuthResetPasswordResponse, AuthRecoverPasswordHtmlData, AuthRecoverPasswordHtmlResponse, CompatibilityReadCompatibilityData, CompatibilityReadCompatibilityResponse, ConsensusCreateConsensusRunData, ConsensusCreateConsensusRunResponse, ConsensusReadConsensusSamplesData, ConsensusReadConsensusSamplesResponse, DocumentsCreateDocumentData, DocumentsCreateDocumentResponse, DocumentsReadDocumentsData, DocumentsReadDocumentsResponse, DocumentsDeleteFileData, DocumentsDeleteFileResponse, DocumentsChangeFilenameData, DocumentsChangeFilenameResponse, DocumentsReadDocData, DocumentsReadDocResponse, DocumentsReadDocumentJobsData, DocumentsReadDocumentJobsResponse, DocumentsGetDocumentMetadataData, DocumentsGetDocumentMetadataResponse, DocumentsPutDocumentMetadataData, DocumentsPutDocumentMetadataResponse, DocumentsValidateDocumentData, DocumentsValidateDocumentResponse, DocumentsListDocumentValidationsData, DocumentsListDocumentValidationsResponse, DocumentsListDocumentCrossValidationsData, DocumentsListDocumentCrossValidationsResponse, DocumentsValidateExperimentCrossData, DocumentsValidateExperimentCrossResponse, DocumentsListExperimentCrossValidationsData, DocumentsListExperimentCrossValidationsResponse, EvidenceReadProjectGraphData, EvidenceReadProjectGraphResponse, EvidenceCreateGraphEdgeData, EvidenceCreateGraphEdgeResponse, EvidenceDeleteGraphEdgeData, EvidenceDeleteGraphEdgeResponse, ExperimentsCreateExperimentData, ExperimentsCreateExperimentResponse, ExperimentsReadProjectExperimentsData, ExperimentsReadProjectExperimentsResponse, ExperimentsReadExperimentData, ExperimentsReadExperimentResponse, ExperimentsUpdateExperimentData, ExperimentsUpdateExperimentResponse, ExperimentsDeleteExperimentData, ExperimentsDeleteExperimentResponse, FindingsCreateFindingData, FindingsCreateFindingResponse, FindingsListProjectFindingsData, FindingsListProjectFindingsResponse, FindingsReadFindingData, FindingsReadFindingResponse, FindingsUpdateFindingData, FindingsUpdateFindingResponse, FindingsDeleteFindingData, FindingsDeleteFindingResponse, FindingsListFindingVersionsData, FindingsListFindingVersionsResponse, FindingsAddFindingEvidenceData, FindingsAddFindingEvidenceResponse, FindingsRemoveFindingEvidenceData, FindingsRemoveFindingEvidenceResponse, FindingsPublishFindingData, FindingsPublishFindingResponse, FindingsRetractFindingData, FindingsRetractFindingResponse, FindingsValidateFindingData, FindingsValidateFindingResponse, ImportsCreateImportData, ImportsCreateImportResponse, ImportsListImportsResponse, ImportsGetImportData, ImportsGetImportResponse, ImportsListImportJobsData, ImportsListImportJobsResponse, JobsReadJobStatsResponse, PrivateCreateUserData, PrivateCreateUserResponse, ProjectsReadProjectsTreeResponse, ProjectsCreateProjectData, ProjectsCreateProjectResponse, ProjectsReadProjectTreeData, ProjectsReadProjectTreeResponse, ProjectsUpdateProjectData, ProjectsUpdateProjectResponse, ProjectsDeleteProjectData, ProjectsDeleteProjectResponse, ProjectsReadProjectEventsData, ProjectsReadProjectEventsResponse, RegistryListToolsData, RegistryListToolsResponse, RegistryListFormatsData, RegistryListFormatsResponse, RunsCreateRunData, RunsCreateRunResponse, RunsListProjectRunsData, RunsListProjectRunsResponse, RunsReadRunData, RunsReadRunResponse, RunsCreateAnalysisData, RunsCreateAnalysisResponse, RunsListRunArtifactsData, RunsListRunArtifactsResponse, RunsDownloadRunArtifactData, RunsDownloadRunArtifactResponse, RunsCancelRunData, RunsCancelRunResponse, SamplesCreateSampleData, SamplesCreateSampleResponse, SamplesReadExperimentSamplesData, SamplesReadExperimentSamplesResponse, SamplesReadSampleData, SamplesReadSampleResponse, SamplesUpdateSampleData, SamplesUpdateSampleResponse, SamplesDeleteSampleData, SamplesDeleteSampleResponse, UploadsReadDocumentData, UploadsReadDocumentResponse, UserCreateUserData, UserCreateUserResponse, UserReadUsersData, UserReadUsersResponse, UserRegisterNewUserData, UserRegisterNewUserResponse, UserReadMeResponse, UserDeleteUserMeResponse, UserUpdateUserMeData, UserUpdateUserMeResponse, UserReadUserByIdData, UserReadUserByIdResponse, UserUpdateUserData, UserUpdateUserResponse, UserDeleteUserData, UserDeleteUserResponse, UserUpdatePasswordData, UserUpdatePasswordResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, ValidationsGetValidationRunData, ValidationsGetValidationRunResponse, VariantEvidenceCreateVariantDossierRunData, VariantEvidenceCreateVariantDossierRunResponse, VariantEvidenceListVariantDossierRunsData, VariantEvidenceListVariantDossierRunsResponse } from './types.gen';
+import type { AuthLoginAccessTokenData, AuthLoginAccessTokenResponse, AuthTestTokenResponse, AuthRecoverPasswordData, AuthRecoverPasswordResponse, AuthResetPasswordData, AuthResetPasswordResponse, AuthRecoverPasswordHtmlData, AuthRecoverPasswordHtmlResponse, CompatibilityReadCompatibilityData, CompatibilityReadCompatibilityResponse, ConsensusCreateConsensusRunData, ConsensusCreateConsensusRunResponse, ConsensusReadConsensusSamplesData, ConsensusReadConsensusSamplesResponse, ConsensusReadConsensusRegionsData, ConsensusReadConsensusRegionsResponse, DocumentsCreateDocumentData, DocumentsCreateDocumentResponse, DocumentsReadDocumentsData, DocumentsReadDocumentsResponse, DocumentsDeleteFileData, DocumentsDeleteFileResponse, DocumentsChangeFilenameData, DocumentsChangeFilenameResponse, DocumentsReadDocData, DocumentsReadDocResponse, DocumentsReadDocumentJobsData, DocumentsReadDocumentJobsResponse, DocumentsGetDocumentMetadataData, DocumentsGetDocumentMetadataResponse, DocumentsPutDocumentMetadataData, DocumentsPutDocumentMetadataResponse, DocumentsValidateDocumentData, DocumentsValidateDocumentResponse, DocumentsListDocumentValidationsData, DocumentsListDocumentValidationsResponse, DocumentsListDocumentCrossValidationsData, DocumentsListDocumentCrossValidationsResponse, DocumentsValidateExperimentCrossData, DocumentsValidateExperimentCrossResponse, DocumentsListExperimentCrossValidationsData, DocumentsListExperimentCrossValidationsResponse, EvidenceReadProjectGraphData, EvidenceReadProjectGraphResponse, EvidenceCreateGraphEdgeData, EvidenceCreateGraphEdgeResponse, EvidenceDeleteGraphEdgeData, EvidenceDeleteGraphEdgeResponse, ExperimentsCreateExperimentData, ExperimentsCreateExperimentResponse, ExperimentsReadProjectExperimentsData, ExperimentsReadProjectExperimentsResponse, ExperimentsReadExperimentData, ExperimentsReadExperimentResponse, ExperimentsUpdateExperimentData, ExperimentsUpdateExperimentResponse, ExperimentsDeleteExperimentData, ExperimentsDeleteExperimentResponse, FindingsCreateFindingData, FindingsCreateFindingResponse, FindingsListProjectFindingsData, FindingsListProjectFindingsResponse, FindingsReadFindingData, FindingsReadFindingResponse, FindingsUpdateFindingData, FindingsUpdateFindingResponse, FindingsDeleteFindingData, FindingsDeleteFindingResponse, FindingsListFindingVersionsData, FindingsListFindingVersionsResponse, FindingsAddFindingEvidenceData, FindingsAddFindingEvidenceResponse, FindingsRemoveFindingEvidenceData, FindingsRemoveFindingEvidenceResponse, FindingsPublishFindingData, FindingsPublishFindingResponse, FindingsRetractFindingData, FindingsRetractFindingResponse, FindingsValidateFindingData, FindingsValidateFindingResponse, ImportsCreateImportData, ImportsCreateImportResponse, ImportsListImportsResponse, ImportsGetImportData, ImportsGetImportResponse, ImportsListImportJobsData, ImportsListImportJobsResponse, JobsReadJobStatsResponse, PrivateCreateUserData, PrivateCreateUserResponse, ProjectsReadProjectsTreeResponse, ProjectsCreateProjectData, ProjectsCreateProjectResponse, ProjectsReadProjectTreeData, ProjectsReadProjectTreeResponse, ProjectsUpdateProjectData, ProjectsUpdateProjectResponse, ProjectsDeleteProjectData, ProjectsDeleteProjectResponse, ProjectsReadProjectEventsData, ProjectsReadProjectEventsResponse, RegistryListToolsData, RegistryListToolsResponse, RegistryListFormatsData, RegistryListFormatsResponse, RunsCreateRunData, RunsCreateRunResponse, RunsListProjectRunsData, RunsListProjectRunsResponse, RunsReadRunData, RunsReadRunResponse, RunsCreateAnalysisData, RunsCreateAnalysisResponse, RunsListRunArtifactsData, RunsListRunArtifactsResponse, RunsDownloadRunArtifactData, RunsDownloadRunArtifactResponse, RunsCancelRunData, RunsCancelRunResponse, SamplesCreateSampleData, SamplesCreateSampleResponse, SamplesReadExperimentSamplesData, SamplesReadExperimentSamplesResponse, SamplesReadSampleData, SamplesReadSampleResponse, SamplesUpdateSampleData, SamplesUpdateSampleResponse, SamplesDeleteSampleData, SamplesDeleteSampleResponse, UploadsReadDocumentData, UploadsReadDocumentResponse, UserCreateUserData, UserCreateUserResponse, UserReadUsersData, UserReadUsersResponse, UserRegisterNewUserData, UserRegisterNewUserResponse, UserReadMeResponse, UserDeleteUserMeResponse, UserUpdateUserMeData, UserUpdateUserMeResponse, UserReadUserByIdData, UserReadUserByIdResponse, UserUpdateUserData, UserUpdateUserResponse, UserDeleteUserData, UserDeleteUserResponse, UserUpdatePasswordData, UserUpdatePasswordResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, ValidationsGetValidationRunData, ValidationsGetValidationRunResponse, VariantEvidenceCreateVariantDossierRunData, VariantEvidenceCreateVariantDossierRunResponse, VariantEvidenceListVariantDossierRunsData, VariantEvidenceListVariantDossierRunsResponse } from './types.gen';
 
 export class AuthService {
     /**
@@ -153,10 +153,14 @@ export class ConsensusService {
             }
         });
     }
-
+    
     /**
      * Read Consensus Samples
      * List the VCF header sample names for the sample picker (issue 117).
+     *
+     * Same ownership rule as the consensus run endpoint: another user's
+     * document is indistinguishable from a missing one (404). A sites-only
+     * VCF returns an empty list with ``sites_only`` true.
      * @param data The data for the request.
      * @param data.documentId
      * @returns ConsensusSamplesPublic Successful Response
@@ -166,6 +170,34 @@ export class ConsensusService {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/documents/{document_id}/consensus/samples',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Read Consensus Regions
+     * Suggest starting regions from the document's variants (issue 118).
+     *
+     * Contigs present with variant counts, the first variant, and
+     * deterministic suggested regions (densest cluster on the main
+     * contig first) so the panel prefills from the document instead of
+     * chr1:1-1000. Same ownership rule as the consensus run endpoint:
+     * another user's document is 404. A document with no variant
+     * records returns zero counts and no suggestions.
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns ConsensusRegionsPublic Successful Response
+     * @throws ApiError
+     */
+    public static readConsensusRegions(data: ConsensusReadConsensusRegionsData): CancelablePromise<ConsensusReadConsensusRegionsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}/consensus/regions',
             path: {
                 document_id: data.documentId
             },

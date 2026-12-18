@@ -1,12 +1,18 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { Dna, MapPin } from "lucide-react"
-import { useState } from "react"
+import { Copy, Dna, Download, MapPin } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { EmptyState } from "@/components/Common/EmptyState"
 import ConsensusHelix from "@/components/Documents/ConsensusHelix"
 import {
   formatConsensusCounts,
   resolveConsensusCounts,
 } from "@/components/Documents/consensusCounts"
+import {
+  buildConsensusFasta,
+  buildConsensusManifest,
+  consensusFastaFilename,
+  consensusManifestFilename,
+} from "@/components/Documents/consensusExport"
 import GenomicsTrack from "@/components/Documents/GenomicsTrack"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -27,6 +33,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import {
   type ConsensusArtifact,
   consensusApi,
@@ -124,6 +138,10 @@ export default function ConsensusPanel({
   const [hetMode, setHetMode] = useState<HetMode>("alt")
   const [formError, setFormError] = useState<string | null>(null)
   const [runId, setRunId] = useState<string | null>(null)
+  // Issue 118: the region prefills once from the document's own
+  // variants; any manual edit (or chip click) marks it touched and
+  // the suggestion never overrides the user afterwards.
+  const regionTouched = useRef(false)
 
   const metadata = useQuery({
     queryKey: ["document-metadata", document.id],
@@ -143,6 +161,32 @@ export default function ConsensusPanel({
     (selectedSample !== null && sampleNames.includes(selectedSample))
       ? selectedSample
       : (sampleNames[0] ?? null)
+
+  const regionsQuery = useQuery({
+    queryKey: ["consensus-regions", document.id],
+    queryFn: () => consensusApi.getConsensusRegions(document.id),
+  })
+  const regions = regionsQuery.data ?? null
+  const primarySuggestion = regions?.suggestions[0] ?? null
+
+  useEffect(() => {
+    if (primarySuggestion && !regionTouched.current) {
+      setChrom(primarySuggestion.chrom)
+      setStart(String(primarySuggestion.start))
+      setEnd(String(primarySuggestion.end))
+    }
+  }, [primarySuggestion])
+
+  const applySuggestion = (suggestion: {
+    chrom: string
+    start: number
+    end: number
+  }) => {
+    regionTouched.current = true
+    setChrom(suggestion.chrom)
+    setStart(String(suggestion.start))
+    setEnd(String(suggestion.end))
+  }
 
   const run = useQuery({
     queryKey: ["consensus-run", runId],
@@ -228,6 +272,12 @@ export default function ConsensusPanel({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
+          <RegionSuggestions
+            regions={regions}
+            isPending={regionsQuery.isPending}
+            isError={regionsQuery.isError}
+            onApply={applySuggestion}
+          />
           <div className="grid gap-4 md:grid-cols-3">
             <div className="flex flex-col gap-2">
               <Label htmlFor="consensus-chrom">Contig</Label>
@@ -235,7 +285,10 @@ export default function ConsensusPanel({
                 id="consensus-chrom"
                 placeholder="chr1"
                 value={chrom}
-                onChange={(event) => setChrom(event.target.value)}
+                onChange={(event) => {
+                  regionTouched.current = true
+                  setChrom(event.target.value)
+                }}
                 data-testid="consensus-chrom"
               />
             </div>
@@ -245,7 +298,10 @@ export default function ConsensusPanel({
                 id="consensus-start"
                 inputMode="numeric"
                 value={start}
-                onChange={(event) => setStart(event.target.value)}
+                onChange={(event) => {
+                  regionTouched.current = true
+                  setStart(event.target.value)
+                }}
                 data-testid="consensus-start"
               />
             </div>
@@ -255,7 +311,10 @@ export default function ConsensusPanel({
                 id="consensus-end"
                 inputMode="numeric"
                 value={end}
-                onChange={(event) => setEnd(event.target.value)}
+                onChange={(event) => {
+                  regionTouched.current = true
+                  setEnd(event.target.value)
+                }}
                 data-testid="consensus-end"
               />
             </div>
@@ -443,7 +502,22 @@ export default function ConsensusPanel({
         <>
           <GenomicsTrack artifact={artifact} />
           <ConsensusHelix artifact={artifact} />
-          <SkippedVariantsPanel key={runId ?? "none"} artifact={artifact} />
+          <ConsensusExportPanel
+            artifact={artifact}
+            documentSha256={
+              artifact.params.document_id === document.id
+                ? (document.sha256 ?? null)
+                : null
+            }
+          />
+          <AppliedVariantsPanel
+            key={`applied-${runId ?? "none"}`}
+            artifact={artifact}
+          />
+          <SkippedVariantsPanel
+            key={`skipped-${runId ?? "none"}`}
+            artifact={artifact}
+          />
         </>
       ) : null}
     </div>
@@ -534,6 +608,349 @@ function SkippedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
             ) : null}
           </div>
         ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+// Issue 118: variant-aware entry. The panel prefills from the primary
+// suggestion (densest cluster on the main contig); chips apply the
+// other suggestions. Honest states when the document has no variants,
+// none on a supported contig, or positions cannot be read — manual
+// entry always remains available. Gene-name lookup is deferred: no
+// bundled annotation source, and guessed coordinates would mislead.
+type ConsensusRegions = Awaited<
+  ReturnType<typeof consensusApi.getConsensusRegions>
+>
+type RegionSuggestion = ConsensusRegions["suggestions"][number]
+
+function RegionSuggestions({
+  regions,
+  isPending,
+  isError,
+  onApply,
+}: {
+  regions: ConsensusRegions | null
+  isPending: boolean
+  isError: boolean
+  onApply: (suggestion: RegionSuggestion) => void
+}) {
+  if (isPending) {
+    return (
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="consensus-regions-loading"
+      >
+        Reading this document's variant positions…
+      </p>
+    )
+  }
+  if (isError || !regions) {
+    return (
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="consensus-regions-error"
+      >
+        Variant positions unavailable — enter a region manually.
+      </p>
+    )
+  }
+  if (regions.total_variants === 0) {
+    return (
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="consensus-regions-empty"
+      >
+        No variant records in this document — enter a region manually; the
+        consensus will be the reference sequence itself.
+      </p>
+    )
+  }
+  const contigSummary = regions.contigs
+    .slice(0, 4)
+    .map((contig) => `${contig.chrom}: ${contig.variant_count}`)
+    .join(" · ")
+  return (
+    <div
+      className="flex flex-col gap-2"
+      data-testid="consensus-regions-summary"
+    >
+      <p className="text-sm text-muted-foreground">
+        {regions.total_variants} variant
+        {regions.total_variants === 1 ? "" : "s"} in this document
+        {contigSummary ? ` (${contigSummary})` : ""}
+        {regions.contigs_truncated ? " · more contigs not listed" : ""}
+        {regions.first_variant
+          ? ` · first at ${regions.first_variant.chrom}:${regions.first_variant.pos}`
+          : ""}
+        .
+      </p>
+      {regions.suggestions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted-foreground">
+            Suggested regions:
+          </span>
+          {regions.suggestions.map((suggestion) => (
+            <Button
+              key={`${suggestion.chrom}-${suggestion.start}-${suggestion.end}-${suggestion.kind}`}
+              variant="outline"
+              size="sm"
+              title={suggestion.reason}
+              onClick={() => onApply(suggestion)}
+              data-testid="consensus-region-suggestion"
+            >
+              {suggestion.chrom}:{suggestion.start}-{suggestion.end} ·{" "}
+              {suggestion.variant_count} variant
+              {suggestion.variant_count === 1 ? "" : "s"}
+            </Button>
+          ))}
+        </div>
+      ) : (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="consensus-regions-unsupported"
+        >
+          No variants on a supported contig (chr1–chr22, chrX, chrY, chrM) —
+          enter a region manually.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function displayChrom(chrom: string): string {
+  return /^chr/i.test(chrom) ? chrom : `chr${chrom}`
+}
+
+// Issue 118: applied-variants table, paginated like the skipped list
+// (50 at a time, never unbounded). Rendered ALT is shown alongside
+// REF→ALT whenever het rendering changed what was spliced in.
+const APPLIED_PAGE_SIZE = 50
+
+function AppliedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
+  const [visibleCount, setVisibleCount] = useState(APPLIED_PAGE_SIZE)
+  const visible = artifact.applied.slice(0, visibleCount)
+  const remaining = artifact.applied.length - visible.length
+  return (
+    <Card data-testid="applied-variants-panel">
+      <CardHeader>
+        <CardTitle>Applied variants</CardTitle>
+        <CardDescription>
+          Records the consensus applied onto the reference, in position order.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {artifact.applied.length === 0 ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="applied-variants-empty"
+          >
+            No variants were applied in this region — the consensus is the
+            reference sequence.
+          </p>
+        ) : (
+          <>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Position</TableHead>
+                  <TableHead>REF→ALT</TableHead>
+                  <TableHead>GT</TableHead>
+                  <TableHead>FILTER</TableHead>
+                  <TableHead>QUAL</TableHead>
+                  <TableHead>ID</TableHead>
+                  <TableHead>Genotype</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.map((entry) => (
+                  <TableRow
+                    key={`${entry.line}-${entry.pos}`}
+                    data-testid="applied-variant-row"
+                  >
+                    <TableCell className="font-mono text-xs">
+                      {displayChrom(entry.chrom)}:{entry.pos}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {entry.ref}→{entry.alt}
+                      {entry.rendered_alt &&
+                      entry.rendered_alt !== entry.alt ? (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          (rendered {entry.rendered_alt})
+                        </span>
+                      ) : null}
+                      {entry.het_note ? (
+                        <span className="block font-sans text-xs text-muted-foreground">
+                          {entry.het_note}
+                        </span>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {entry.gt && entry.gt.length > 0
+                        ? entry.gt.join(", ")
+                        : "—"}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {entry.filter || "."}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {entry.qual != null ? entry.qual : "—"}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {entry.id ?? "—"}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {entry.genotype_class ?? "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {artifact.applied.length > APPLIED_PAGE_SIZE ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span
+                  className="text-xs text-muted-foreground"
+                  data-testid="applied-showing-count"
+                >
+                  Showing {visible.length} of {artifact.applied.length} applied
+                  variants
+                </span>
+                {remaining > 0 ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setVisibleCount((count) => count + APPLIED_PAGE_SIZE)
+                    }
+                    data-testid="applied-show-more"
+                  >
+                    Show more ({remaining} remaining)
+                  </Button>
+                ) : null}
+                {visibleCount > APPLIED_PAGE_SIZE ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setVisibleCount(APPLIED_PAGE_SIZE)}
+                    data-testid="applied-show-fewer"
+                  >
+                    Show fewer
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function downloadTextFile(filename: string, text: string, mimeType: string) {
+  const blob = new Blob([text], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
+// Issue 118: FASTA download/copy plus the provenance manifest JSON,
+// built purely from the artifact payload (see consensusExport).
+function ConsensusExportPanel({
+  artifact,
+  documentSha256,
+}: {
+  artifact: ConsensusArtifact
+  documentSha256: string | null
+}) {
+  const [feedback, setFeedback] = useState<string | null>(null)
+  const fasta = buildConsensusFasta(artifact)
+  const fastaHeader = fasta.split("\n")[0]
+
+  const copyFasta = async () => {
+    try {
+      await navigator.clipboard.writeText(fasta)
+      setFeedback("FASTA copied to clipboard.")
+    } catch {
+      setFeedback("Copy failed — download the FASTA instead.")
+    }
+  }
+
+  return (
+    <Card data-testid="consensus-export-panel">
+      <CardHeader>
+        <CardTitle>Export</CardTitle>
+        <CardDescription>
+          Download the consensus as FASTA, or the provenance manifest (input
+          document, params, reference source and hashes, counts) as JSON.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <p
+          className="font-mono text-xs break-all text-muted-foreground"
+          data-testid="consensus-fasta-header"
+        >
+          {fastaHeader}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              downloadTextFile(
+                consensusFastaFilename(artifact),
+                fasta,
+                "text/x-fasta",
+              )
+            }
+            data-testid="consensus-download-fasta"
+          >
+            <Download />
+            Download FASTA
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={copyFasta}
+            data-testid="consensus-copy-fasta"
+          >
+            <Copy />
+            Copy FASTA
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              downloadTextFile(
+                consensusManifestFilename(artifact),
+                `${JSON.stringify(
+                  buildConsensusManifest(artifact, { documentSha256 }),
+                  null,
+                  2,
+                )}\n`,
+                "application/json",
+              )
+            }
+            data-testid="consensus-download-manifest"
+          >
+            <Download />
+            Download provenance manifest
+          </Button>
+          {feedback ? (
+            <span
+              className="text-sm text-muted-foreground"
+              role="status"
+              data-testid="consensus-export-feedback"
+            >
+              {feedback}
+            </span>
+          ) : null}
+        </div>
       </CardContent>
     </Card>
   )
