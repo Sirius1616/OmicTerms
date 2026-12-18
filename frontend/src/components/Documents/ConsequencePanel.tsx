@@ -52,12 +52,21 @@ export type AnnotationResponse = {
   results: AnnotationResult[]
 }
 
-export async function fetchAnnotations(
+export type AnnotateVariantInput = {
+  chrom: string
+  pos: number
+  ref: string
+  alt: string
+}
+
+/** Shared VEP annotation fetch (issues 129/135): applied variants and
+ * what-if hypothetical alleles go through the same endpoint/logic. */
+export async function fetchAnnotationsForVariants(
   documentId: string,
-  artifact: ConsensusArtifact,
+  assembly: "GRCh38" | "GRCh37",
+  variants: AnnotateVariantInput[],
 ): Promise<AnnotationResponse> {
   const token = localStorage.getItem("access_token")
-  const assembly = artifact.params.assembly === "GRCh37" ? "GRCh37" : "GRCh38"
   const response = await fetch(
     `${OpenAPI.BASE}/api/v1/documents/${documentId}/consensus/annotate`,
     {
@@ -66,19 +75,27 @@ export async function fetchAnnotations(
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({
-        assembly,
-        variants: artifact.applied.slice(0, 200).map((v) => ({
-          chrom: v.chrom,
-          pos: v.pos,
-          ref: v.ref,
-          alt: v.alt,
-        })),
-      }),
+      body: JSON.stringify({ assembly, variants: variants.slice(0, 200) }),
     },
   )
   if (!response.ok) throw new Error(`Annotation failed: ${response.status}`)
   return (await response.json()) as AnnotationResponse
+}
+
+export async function fetchAnnotations(
+  documentId: string,
+  artifact: ConsensusArtifact,
+): Promise<AnnotationResponse> {
+  return fetchAnnotationsForVariants(
+    documentId,
+    artifact.params.assembly === "GRCh37" ? "GRCh37" : "GRCh38",
+    artifact.applied.map((v) => ({
+      chrom: v.chrom,
+      pos: v.pos,
+      ref: v.ref,
+      alt: v.alt,
+    })),
+  )
 }
 
 const CODING = new Set([

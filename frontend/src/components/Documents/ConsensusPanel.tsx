@@ -559,6 +559,7 @@ export default function ConsensusPanel({
             highlightNonce={highlight?.nonce ?? 0}
           />
           <BasePairExplorer
+            documentId={document.id}
             artifact={artifact}
             selectedOffset={
               selectedOffset ??

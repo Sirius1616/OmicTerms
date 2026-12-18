@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Dna } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 
 import {
   BASE_NAME,
@@ -9,6 +9,8 @@ import {
   pairLabel,
 } from "@/components/Documents/basePairExplorer"
 import { consensusMarkerOffsets } from "@/components/Documents/consensusOffsets"
+import WhatIfPanel from "@/components/Documents/WhatIfPanel"
+import { deriveWhatIf, type WhatIfEdit } from "@/components/Documents/whatIf"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -218,15 +220,28 @@ function PairDiagram({ base, mode }: { base: string; mode: "atom" | "line" }) {
 }
 
 export default function BasePairExplorer({
+  documentId,
   artifact,
   selectedOffset,
   onSelectOffset,
 }: {
+  documentId: string
   artifact: ConsensusArtifact
   selectedOffset: number
   onSelectOffset: (offset: number) => void
 }) {
   const [diagramMode, setDiagramMode] = useState<"atom" | "line">("atom")
+  // Issue 135: single-base hypothetical edit, UI state only. Reset
+  // whenever a different run/artifact is loaded so a simulated edit
+  // can never leak across reconstructions.
+  const [whatIfEdit, setWhatIfEdit] = useState<WhatIfEdit | null>(null)
+  const artifactKey =
+    artifact.consensus_sequence_sha256 ??
+    `${artifact.params.chrom}:${artifact.params.start}-${artifact.params.end}`
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on artifact change only
+  useEffect(() => {
+    setWhatIfEdit(null)
+  }, [artifactKey])
   const seq = artifact.consensus_sequence
   const offsetMap = useMemo(() => buildOffsetMap(artifact), [artifact])
   const variantOffsets = useMemo(
@@ -251,6 +266,9 @@ export default function BasePairExplorer({
     seq.slice(Math.max(0, sel - 10), sel) +
     `[${base}]` +
     seq.slice(sel + 1, sel + 11)
+  const whatIfDerived = whatIfEdit
+    ? deriveWhatIf(artifact, whatIfEdit, offsetMap)
+    : null
 
   return (
     <Card data-testid="basepair-explorer">
@@ -337,6 +355,7 @@ export default function BasePairExplorer({
                 const b = seq[i].toUpperCase()
                 const isSel = i === sel
                 const isVar = offsetMap[i]?.variant != null
+                const isWhatIf = whatIfEdit?.offset === i
                 return (
                   // biome-ignore lint/a11y/useSemanticElements: SVG rung cannot be a <button>; keyboard selection is via the base strip below
                   <g
@@ -357,13 +376,16 @@ export default function BasePairExplorer({
                       x2={x}
                       y2={y2}
                       stroke={
-                        isSel
-                          ? "var(--color-foreground)"
-                          : isVar
-                            ? "var(--color-omics-variants)"
-                            : (BASE_FILL[b] ?? "var(--color-border)")
+                        isWhatIf
+                          ? "var(--color-primary)"
+                          : isSel
+                            ? "var(--color-foreground)"
+                            : isVar
+                              ? "var(--color-omics-variants)"
+                              : (BASE_FILL[b] ?? "var(--color-border)")
                       }
-                      strokeWidth={isSel ? 5 : 2.6}
+                      strokeDasharray={isWhatIf ? "5 4" : undefined}
+                      strokeWidth={isSel || isWhatIf ? 5 : 2.6}
                       opacity={isSel ? 1 : 0.75}
                     />
                     <circle
@@ -401,25 +423,40 @@ export default function BasePairExplorer({
                 const i = Math.max(0, Math.min(sel - 21, seq.length - 43)) + k
                 if (i >= seq.length) return null
                 const b = seq[i].toUpperCase()
+                const isWhatIf = whatIfEdit?.offset === i
+                const shown = isWhatIf ? whatIfEdit.base : b
                 return (
                   <button
                     key={i}
                     type="button"
                     onClick={() => onSelectOffset(i)}
                     aria-pressed={i === sel}
-                    aria-label={`Base ${i + 1}, ${BASE_NAME[b] ?? b}, ${artifact.params.chrom}:${offsetMap[i]?.genomicPos}`}
-                    data-testid={i === sel ? "bp-base-selected" : "bp-base"}
+                    aria-label={`Base ${i + 1}, ${BASE_NAME[b] ?? b}, ${artifact.params.chrom}:${offsetMap[i]?.genomicPos}${isWhatIf ? `, hypothetical simulated ${whatIfEdit.base} — not observed in sample` : ""}`}
+                    title={
+                      isWhatIf
+                        ? `Hypothetical ${b}→${whatIfEdit.base} (simulated — not observed in sample)`
+                        : undefined
+                    }
+                    data-testid={
+                      isWhatIf
+                        ? "bp-base-whatif"
+                        : i === sel
+                          ? "bp-base-selected"
+                          : "bp-base"
+                    }
                     className={`flex w-7 flex-col items-center rounded-md border px-0 py-1 font-mono text-[13px] font-bold leading-tight ${
-                      i === sel
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : offsetMap[i]?.variant
-                          ? "border-[var(--color-omics-variants)] text-[var(--color-omics-variants)]"
-                          : "border-border/60"
+                      isWhatIf
+                        ? "border-dashed border-primary bg-primary/15 text-primary"
+                        : i === sel
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : offsetMap[i]?.variant
+                            ? "border-[var(--color-omics-variants)] text-[var(--color-omics-variants)]"
+                            : "border-border/60"
                     }`}
                   >
-                    {b}
+                    {shown}
                     <span className="text-[9px] font-normal opacity-70">
-                      {COMPLEMENT[b] ?? "·"}
+                      {COMPLEMENT[shown] ?? "·"}
                     </span>
                   </button>
                 )
@@ -486,6 +523,17 @@ export default function BasePairExplorer({
             <PairDiagram base={base} mode={diagramMode} />
           </div>
         </div>
+        <WhatIfPanel
+          documentId={documentId}
+          artifact={artifact}
+          selectedOffset={sel}
+          selectedBase={base}
+          edit={whatIfEdit}
+          derived={whatIfDerived}
+          onEdit={setWhatIfEdit}
+          onClear={() => setWhatIfEdit(null)}
+          onJumpToEdit={() => whatIfEdit && onSelectOffset(whatIfEdit.offset)}
+        />
       </CardContent>
     </Card>
   )
