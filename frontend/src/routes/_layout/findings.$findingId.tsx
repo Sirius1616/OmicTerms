@@ -632,7 +632,7 @@ function EvidenceSection({
   })
   const { data: documents } = useQuery({
     queryKey: ["documentsAttachEvidence"],
-    queryFn: () => documentsApi.listDocuments({ limit: 500 }),
+    queryFn: () => documentsApi.listDocuments({ limit: 100 }),
     enabled: !frozen,
   })
   const { data: runs } = useQuery({

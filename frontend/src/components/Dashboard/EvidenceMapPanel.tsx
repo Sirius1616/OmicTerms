@@ -32,13 +32,25 @@ export function EvidenceMapPanel({ fixtures }: EvidenceMapPanelProps) {
           title={
             evidence.isLoading
               ? "Loading your evidence graph…"
-              : "No evidence structure yet"
+              : evidence.isError
+                ? "Could not load your evidence graph"
+                : "No evidence structure yet"
           }
-          body="Create a project and upload documents under a sample — the map is built from your real projects, samples, documents, runs, and findings."
+          body={
+            evidence.isError
+              ? "The graph request failed — your records are safe. Retry to load the map."
+              : "Create a project and upload documents under a sample — the map is built from your real projects, samples, documents, runs, and findings."
+          }
           action={
-            <Button size="sm" asChild>
-              <Link to="/documents">Go to Data Sources</Link>
-            </Button>
+            evidence.isError ? (
+              <Button size="sm" onClick={evidence.retry}>
+                Retry
+              </Button>
+            ) : (
+              <Button size="sm" asChild>
+                <Link to="/documents">Go to Data Sources</Link>
+              </Button>
+            )
           }
         />
       )}

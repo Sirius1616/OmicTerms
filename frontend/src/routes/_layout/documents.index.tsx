@@ -17,7 +17,7 @@ type DocumentsSearch = {
 
 function getDocumentsQueryOptions(search?: string) {
   return {
-    queryFn: () => documentsApi.listDocuments({ search }),
+    queryFn: () => documentsApi.listDocuments({ search, limit: 100 }),
     queryKey: ["documents", { search: search ?? null }],
   }
 }

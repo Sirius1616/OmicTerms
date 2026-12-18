@@ -58,7 +58,7 @@ export function useDashboardData() {
 
   const documentsQuery = useQuery({
     queryKey: ["documents"],
-    queryFn: () => documentsApi.listDocuments({ limit: 500 }),
+    queryFn: () => documentsApi.listDocuments({ limit: 100 }),
   })
 
   const projectsQuery = useQuery({

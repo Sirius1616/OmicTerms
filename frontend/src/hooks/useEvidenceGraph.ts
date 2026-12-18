@@ -30,12 +30,18 @@ export type EvidenceGraphData = {
   truncated?: boolean
   summary?: string
   isLoading: boolean
+  isError: boolean
+  retry: () => void
 }
 
 async function loadRealEvidenceGraph(): Promise<{
   merged: MergedGraphResult
 }> {
-  const documents = await documentsApi.listDocuments({ limit: 500 })
+  // Documents only enrich node facts; never gate the graph structure on
+  // them (a documents failure must not blank the whole map, issue 108).
+  const documents = await documentsApi
+    .listDocuments({ limit: 100 })
+    .catch(() => undefined)
   const tree = await hierarchyApi.listProjectsTree()
   const projectIds = (tree.data ?? []).map((project) => project.id)
   const graphs = await Promise.all(
@@ -89,6 +95,8 @@ export function useEvidenceGraph(): EvidenceGraphData {
       truncated: real.truncated,
       summary: real.summary,
       isLoading,
+      isError: false,
+      retry: () => graphsQuery.refetch(),
     }
   }
 
@@ -99,6 +107,8 @@ export function useEvidenceGraph(): EvidenceGraphData {
       graph: fixtures.graph,
       notice: fixtures.notice,
       isLoading,
+      isError: false,
+      retry: () => graphsQuery.refetch(),
     }
   }
 
@@ -106,5 +116,10 @@ export function useEvidenceGraph(): EvidenceGraphData {
     mode: "none",
     graph: null,
     isLoading,
+    isError: projectsQuery.isError || graphsQuery.isError,
+    retry: () => {
+      projectsQuery.refetch()
+      graphsQuery.refetch()
+    },
   }
 }

@@ -466,3 +466,36 @@ def test_graph_backfills_records_created_without_hooks(upload_env, client, sessi
         "document",
     }
     assert len(body["edges"]) == 3
+
+
+def test_graph_includes_unlinked_run_and_finding_and_tolerates_bad_refs(
+    upload_env, client, session
+):
+    """Issue 108: unlinked runs/findings were unreachable in the graph, and a
+    malformed input ref could 500 every graph read via backfill."""
+    headers = _user(client, session, prefix="evid-unlinked")
+    project_id, _experiment_id, _sample_id = _make_hierarchy(client, headers)
+
+    run = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={
+            "tool_name": "orphan-run",
+            "input_refs": [{"sha256": "x"}, {"document_id": "not-a-uuid"}],
+        },
+        headers=headers,
+    )
+    assert run.status_code == 201, run.text
+
+    finding = client.post(
+        f"/api/v1/projects/{project_id}/findings",
+        json={"title": "Unlinked claim", "summary": "No evidence yet."},
+        headers=headers,
+    )
+    assert finding.status_code == 201, finding.text
+
+    response = _get_graph(client, headers, project_id)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    labels = {node["label"] for node in body["nodes"]}
+    assert "orphan-run" in labels
+    assert "Unlinked claim" in labels
