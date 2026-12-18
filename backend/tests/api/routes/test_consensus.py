@@ -417,3 +417,91 @@ def test_consensus_gzipped_vcf_supported(upload_env, ucsc_mock, client, session)
         {"chrom": "chr1", "start": 1, "end": 30},
     )
     assert run["status"] == "succeeded"
+
+
+def _vcf_with_filtered_record() -> bytes:
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=1000>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+        "chr1\t2\trs1\tC\tG\t60\tPASS\t.\tGT\t0/1",  # applies
+        "chr1\t5\trs2\tA\tT\t5\tLowQual\t.\tGT\t0/1",  # non-PASS
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def _consensus_payload(client, headers, run: dict) -> dict:
+    artifacts = client.get(
+        f"/api/v1/runs/{run['id']}/artifacts", headers=headers
+    ).json()["data"]
+    response = client.get(artifacts[0]["file_url"], headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_consensus_skips_non_pass_by_default_and_stamps_params(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(
+        client, owner, sample_id, _vcf_with_filtered_record()
+    )
+    run = _queue_consensus(
+        client, owner, document["id"], {"chrom": "chr1", "start": 1, "end": 30}
+    )
+    assert run["status"] == "succeeded"
+    assert run["runtime_info"]["counts"] == {
+        "records": 2,
+        "applied": 1,
+        "skipped": 1,
+    }
+    assert run["runtime_info"]["skipped_reasons"] == {"filter_not_pass": 1}
+    assert run["runtime_info"]["region"]["include_filtered"] is False
+
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["include_filtered"] is False
+    assert payload["applied"][0]["id"] == "rs1"
+    assert payload["applied"][0]["qual"] == 60.0
+    assert payload["applied"][0]["filter"] == "PASS"
+    assert payload["applied"][0]["gt"] == ["0/1"]
+    skipped = payload["skipped"][0]
+    assert skipped["reason"] == "filter_not_pass"
+    assert skipped["id"] == "rs2"
+    assert skipped["qual"] == 5.0
+    assert skipped["filter"] == "LowQual"
+    assert skipped["gt"] == ["0/1"]
+    # The LowQual ALT was not spliced in: pos5 stays the reference A.
+    assert payload["consensus_sequence"][4] == "A"
+
+
+def test_consensus_include_filtered_opt_in_applies_and_stamps_params(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(
+        client, owner, sample_id, _vcf_with_filtered_record()
+    )
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30, "include_filtered": True},
+    )
+    assert run["status"] == "succeeded"
+    assert run["runtime_info"]["counts"] == {
+        "records": 2,
+        "applied": 2,
+        "skipped": 0,
+    }
+    assert run["runtime_info"]["region"]["include_filtered"] is True
+
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["include_filtered"] is True
+    low_qual = payload["applied"][1]
+    assert low_qual["id"] == "rs2"
+    assert low_qual["qual"] == 5.0
+    assert low_qual["filter"] == "LowQual"
+    assert low_qual["gt"] == ["0/1"]
+    assert payload["consensus_sequence"][4] == "T"

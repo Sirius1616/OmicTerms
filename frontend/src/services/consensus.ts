@@ -8,8 +8,12 @@ import { ConsensusService, DocumentsService, RunsService } from "@/client"
 export type AppliedVariant = {
   chrom: string
   pos: number
+  id: string | null
   ref: string
   alt: string
+  qual: number | null
+  filter: string
+  gt: string[]
   line: number
 }
 
@@ -54,6 +58,7 @@ export type ConsensusArtifact = {
     assembly_declared: boolean
     document_id: string
     phasing: string
+    include_filtered: boolean
   }
   reference: {
     genome: string
@@ -78,7 +83,13 @@ export type ConsensusArtifactPayload = ConsensusArtifact
 export const consensusApi = {
   async queueConsensus(
     documentId: string,
-    body: { chrom: string; start: number; end: number; genome?: string },
+    body: {
+      chrom: string
+      start: number
+      end: number
+      genome?: string
+      include_filtered?: boolean
+    },
   ): Promise<AnalysisRunPublic> {
     return ConsensusService.createConsensusRun({
       documentId,
@@ -87,6 +98,7 @@ export const consensusApi = {
         start: body.start,
         end: body.end,
         genome: body.genome,
+        include_filtered: body.include_filtered ?? false,
       },
     })
   },

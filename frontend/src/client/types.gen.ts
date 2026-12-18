@@ -140,6 +140,7 @@ export type ConsensusRequest = {
     start: number;
     end: number;
     genome?: (string | null);
+    include_filtered?: boolean;
 };
 
 export type CoordinateSystem = '0-based' | '1-based' | 'unknown';

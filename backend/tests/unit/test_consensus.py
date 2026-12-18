@@ -72,9 +72,18 @@ def test_snv_mnv_and_anchored_indel_apply():
     consensus, applied, skipped = classify_and_apply(reference, 0, 10, records, "chr7")
     assert skipped == []
     assert applied == [
-        {"chrom": "7", "pos": 1, "ref": "A", "alt": "T", "line": 1},
-        {"chrom": "7", "pos": 3, "ref": "GTA", "alt": "GTC", "line": 1},
-        {"chrom": "7", "pos": 6, "ref": "CGT", "alt": "C", "line": 1},
+        {
+            "chrom": "7", "pos": 1, "id": None, "ref": "A", "alt": "T",
+            "qual": None, "filter": ".", "gt": [], "line": 1,
+        },
+        {
+            "chrom": "7", "pos": 3, "id": None, "ref": "GTA", "alt": "GTC",
+            "qual": None, "filter": ".", "gt": [], "line": 1,
+        },
+        {
+            "chrom": "7", "pos": 6, "id": None, "ref": "CGT", "alt": "C",
+            "qual": None, "filter": ".", "gt": [], "line": 1,
+        },
     ]
     assert consensus == "TCGTCCAC"
 
@@ -466,3 +475,89 @@ def test_tp53_shaped_case_applies_four_of_five():
     snv2_at = offset(snv2_pos) + 2
     assert consensus[snv2_at] == other_base(reference[offset(snv2_pos)])
     assert consensus[offset(homref_pos) + 2] == reference[offset(homref_pos)]
+
+
+# --- Issue 113: FILTER/QUAL/GT/ID parsed; non-PASS skipped by default ---
+
+
+def test_parse_vcf_records_reads_id_qual_filter_and_per_sample_gt():
+    text = (
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+        "7\t100\trs123\tA\tG\t42.5\tPASS\t.\tGT:DP\t0/1:30\t1|1:12\n"
+        "7\t200\t.\tC\tT\t.\tLowQual;strand_bias\t.\tGT\t0/1\t./.\n"
+    )
+    records, _ = parse_vcf_records(text)
+    assert records[0].variant_id == "rs123"
+    assert records[0].qual == 42.5
+    assert records[0].filter_status == "PASS"
+    assert records[0].gt == ("0/1", "1|1")
+    # "." ID and QUAL are missing values, not literal strings.
+    assert records[1].variant_id is None
+    assert records[1].qual is None
+    assert records[1].filter_status == "LowQual;strand_bias"
+    assert records[1].gt == ("0/1", "./.")
+
+
+def test_parse_vcf_records_rejects_non_numeric_qual():
+    text = _vcf("7\t100\t.\tA\tG\thigh\tPASS\t.\n")
+    with pytest.raises(ConsensusInputError, match="QUAL is not a number"):
+        parse_vcf_records(text)
+
+
+def test_pass_and_dot_filter_records_apply():
+    # "." means no filters were applied (unfiltered) by VCF convention,
+    # so it applies exactly like PASS.
+    reference = "ACGTACGTAC"
+    records = [
+        _record("7", 1, "A", "T", filter_status="PASS"),
+        _record("7", 3, "G", "A", filter_status="."),
+    ]
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, records, "chr7"
+    )
+    assert skipped == []
+    assert [entry["filter"] for entry in applied] == ["PASS", "."]
+    assert consensus == "TCATACGTAC"
+
+
+def test_non_pass_record_skipped_filter_not_pass_by_default():
+    reference = "ACGTACGTAC"
+    record = _record(
+        "7", 1, "A", "T",
+        variant_id="rs123", qual=5.0, filter_status="LowQual",
+        gt=("0/1",), has_gt=True, carries_alt=True,
+    )
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, [record], "chr7"
+    )
+    assert applied == []
+    assert consensus == reference
+    assert skipped == [
+        {
+            "chrom": "7", "pos": 1, "id": "rs123", "ref": "A", "alt": "T",
+            "qual": 5.0, "filter": "LowQual", "gt": ["0/1"], "line": 1,
+            "reason": "filter_not_pass",
+        }
+    ]
+
+
+def test_non_pass_record_applies_only_with_include_filtered_opt_in():
+    reference = "ACGTACGTAC"
+    record = _record(
+        "7", 1, "A", "T",
+        variant_id="rs123", qual=5.0, filter_status="LowQual;strand_bias",
+        gt=("0/1", "0/0"), has_gt=True, carries_alt=True,
+    )
+    consensus, applied, skipped = classify_and_apply(
+        reference, 0, 10, [record], "chr7", include_filtered=True
+    )
+    assert skipped == []
+    assert consensus == "TCGTACGTAC"
+    # The applied entry still discloses that the record failed FILTER.
+    assert applied == [
+        {
+            "chrom": "7", "pos": 1, "id": "rs123", "ref": "A", "alt": "T",
+            "qual": 5.0, "filter": "LowQual;strand_bias",
+            "gt": ["0/1", "0/0"], "line": 1,
+        }
+    ]
