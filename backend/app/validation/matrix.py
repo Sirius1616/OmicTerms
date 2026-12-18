@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from app.tabular import sniff_delimiter
 from app.validation.base import (
     Issue,
     ValidationContext,
@@ -26,7 +27,7 @@ class MatrixValidator(Validator):
             for line in decode_text(content).splitlines():
                 if not line.strip():
                     continue
-                return "\t" in line or "," in line
+                return any(d in line for d in ("\t", ",", ";"))
             return False
 
         return format_scope_applies(
@@ -60,7 +61,7 @@ class MatrixValidator(Validator):
             ]
 
         header_line = lines[0]
-        delimiter = "\t" if "\t" in header_line else ","
+        delimiter = sniff_delimiter(header_line)
         header = header_line.split(delimiter)
         if len(header) < 2:
             return [
@@ -160,6 +161,10 @@ class MatrixValidator(Validator):
                     code="MAT-OK-001",
                     severity="info",
                     message="Matrix validation completed with no errors",
+                    detail=(
+                        f"{len(rows)} data rows × {len(header)} columns "
+                        f"({len(header) - 1} sample columns)"
+                    ),
                 )
             )
         return issues

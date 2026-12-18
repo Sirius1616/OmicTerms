@@ -5,7 +5,7 @@ const ISSUES_URL = `${REPO_URL}/issues`
 
 export function Footer() {
   const currentYear = new Date().getFullYear()
-  const version = import.meta.env.VITE_APP_VERSION || "0.0.0"
+  const version = import.meta.env.VITE_APP_VERSION || "0.1.0"
 
   return (
     <footer className="border-t px-6 py-4">

@@ -192,6 +192,8 @@ export type DocumentPublic = {
     source_id?: (string | null);
     source_url?: (string | null);
     fetched_at?: (string | null);
+    validation_error_count?: (number | null);
+    validation_warning_count?: (number | null);
 };
 
 export type DocumentsPublic = {

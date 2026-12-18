@@ -62,23 +62,23 @@ export function EvidenceQualityPanel({
       <MetricRow
         label="Datasets with checksums"
         metric={integrity.checksums}
-        measurement="Share of uploaded files whose SHA-256 checksum has been recorded. Checksums arrive in milestone M2."
+        measurement="Share of uploaded files whose SHA-256 checksum was recorded at upload. The full checksum is shown on each document page."
         format={(metric) =>
           `${metric.numerator ?? 0} / ${metric.denominator ?? 0}`
         }
       />
       <MetricRow
-        label="Validation runs"
+        label="Validated datasets"
         metric={integrity.validationRuns}
-        measurement="Number of format and cross-file validation runs recorded against your datasets. The validation engine lands in milestone M2."
+        measurement="Datasets whose latest validation run is recorded, with how many currently have errors. Re-run validation from any document page."
         format={(metric) =>
           metric.value === null ? "—" : String(metric.value)
         }
       />
       <MetricRow
-        label="Provenance coverage"
+        label="Findings with evidence"
         metric={integrity.provenanceCoverage}
-        measurement="Share of datasets with a complete provenance trail. The provenance log arrives in milestone M2."
+        measurement="Share of findings that cite at least one evidence reference. A finding cannot be published without primary evidence."
         format={(metric) =>
           metric.value === null ? "—" : `${Math.round(metric.value * 100)}%`
         }

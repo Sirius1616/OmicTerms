@@ -26,6 +26,7 @@ import useCustomToast from "@/hooks/useCustomToast"
 import { documentsApi } from "@/services/documents"
 import { findingsApi } from "@/services/findings"
 import { hierarchyApi } from "@/services/hierarchy"
+import { apiErrorMessage } from "@/utils/errors"
 
 /**
  * Story 31 — create a research claim tied to material: pick the project,
@@ -82,7 +83,9 @@ export function CreateFindingDialog({
     queryFn: () => RunsService.listProjectRuns({ projectId, limit: 100 }),
     enabled: open && Boolean(projectId),
   })
-  const projectRuns = runs?.data ?? []
+  const projectRuns = (runs?.data ?? []).filter(
+    (run) => run.status === "succeeded",
+  )
 
   const reset = () => {
     setTitle("")
@@ -143,7 +146,7 @@ export function CreateFindingDialog({
     },
     onError: (error) => {
       // Rule errors (e.g. unknown evidence target) carry the server rule.
-      showErrorToast(`Failed to create finding: ${String(error)}`)
+      showErrorToast(`Failed to create finding: ${apiErrorMessage(error)}`)
     },
   })
 
@@ -316,7 +319,7 @@ export function CreateFindingDialog({
                   </p>
                   {projectRuns.length === 0 ? (
                     <p className="px-1 text-xs text-muted-foreground">
-                      No recorded runs in this project yet.
+                      No succeeded runs in this project yet.
                     </p>
                   ) : null}
                   {projectRuns.map((run) => (

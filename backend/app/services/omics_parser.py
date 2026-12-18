@@ -20,6 +20,8 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from app.tabular import sniff_delimiter
+
 PREVIEW_ROWS = 5
 READ_CAP_BYTES = 50_000_000
 COLUMN_CAP = 30
@@ -196,8 +198,7 @@ def _parse_vcf(text: str) -> dict:
 
 
 def _rows(text: str) -> list[list[str]]:
-    sample = "\n".join(text.splitlines()[:5])
-    delim = "\t" if "\t" in sample else ","
+    delim = sniff_delimiter(text)
     return [
         row
         for row in csv.reader(text.splitlines(), delimiter=delim)

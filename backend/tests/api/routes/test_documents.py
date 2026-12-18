@@ -253,3 +253,56 @@ def test_dedup_hint_by_sha256_lists_existing_document(upload_env, client, sessio
     body = response2.json()
     assert body["count"] >= 1
     assert body["data"][0]["sha256"] == sha
+
+
+def test_document_list_reports_latest_validation_counts(upload_env, client, session):
+    """Audit #102: invalid documents must be distinguishable in lists."""
+    from app.models import ValidationIssue, ValidationRun, ValidationSeverity
+
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    response = client.post(
+        "/api/v1/documents/",
+        files={"file": ("broken.vcf", b"##fileformat=VCFv4.2\n", "text/plain")},
+        data={"sample_id": sample_id, "data_type": "variants"},
+        headers=owner,
+    )
+    assert response.status_code == 201, response.text
+    document_id = uuid.UUID(response.json()["id"])
+    assert response.json()["sha256"]
+    # Never validated yet: counts are null, not a fake zero/"valid".
+    assert response.json()["validation_error_count"] is None
+
+    run = ValidationRun(subject_id=document_id, document_id=document_id)
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    session.add_all(
+        [
+            ValidationIssue(
+                run_id=run.id,
+                code="VCF-BASE-001",
+                severity=ValidationSeverity.error,
+                message="REF allele is not a valid DNA base",
+            ),
+            ValidationIssue(
+                run_id=run.id,
+                code="VCF-POS-001",
+                severity=ValidationSeverity.error,
+                message="POS must be positive",
+            ),
+            ValidationIssue(
+                run_id=run.id,
+                code="META-ASSEMBLY-002",
+                severity=ValidationSeverity.warning,
+                message="Assembly undeclared",
+            ),
+        ]
+    )
+    session.commit()
+
+    listed = client.get("/api/v1/documents/", headers=owner).json()["data"][0]
+    assert listed["validation_error_count"] == 2
+    assert listed["validation_warning_count"] == 1
+    detail = client.get(f"/api/v1/documents/{document_id}", headers=owner).json()
+    assert detail["validation_error_count"] == 2

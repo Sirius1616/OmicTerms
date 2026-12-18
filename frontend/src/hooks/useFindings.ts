@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query"
 import type { FindingPublic } from "@/client"
 import { findingsApi } from "@/services/findings"
 import { hierarchyApi } from "@/services/hierarchy"
+import { parseServerDate } from "@/utils/format"
 
 /** One merged row for panel/list rendering. */
 export type FindingsPanelRow = {
@@ -30,8 +31,8 @@ export async function loadAllFindings(): Promise<FindingsPanelRow[]> {
     .flat()
     .sort(
       (a, b) =>
-        new Date(b.finding.updated_at).getTime() -
-        new Date(a.finding.updated_at).getTime(),
+        parseServerDate(b.finding.updated_at).getTime() -
+        parseServerDate(a.finding.updated_at).getTime(),
     )
 }
 

@@ -1,4 +1,9 @@
-import { CircleAlert, CircleCheck, LoaderCircle } from "lucide-react"
+import {
+  CircleAlert,
+  CircleCheck,
+  LoaderCircle,
+  TriangleAlert,
+} from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import type { DataType, ExtractionStatus } from "@/types/documents"
@@ -101,5 +106,50 @@ export function DataTypeDot({
         className,
       )}
     />
+  )
+}
+
+/**
+ * Latest-validation severity badge (audit issue 102): an invalid document must
+ * never look identical to a valid one in a list. ``null`` counts mean the
+ * document has not been validated yet — shown honestly, not as "valid".
+ */
+export function ValidationBadge({
+  errorCount,
+  warningCount,
+  className,
+}: {
+  errorCount?: number | null
+  warningCount?: number | null
+  className?: string
+}) {
+  if (errorCount == null && warningCount == null) {
+    return (
+      <StatusBadge variant="neutral" className={className}>
+        Not validated
+      </StatusBadge>
+    )
+  }
+  if ((errorCount ?? 0) > 0) {
+    return (
+      <StatusBadge variant="error" className={className}>
+        <CircleAlert />
+        {errorCount} validation {errorCount === 1 ? "error" : "errors"}
+      </StatusBadge>
+    )
+  }
+  if ((warningCount ?? 0) > 0) {
+    return (
+      <StatusBadge variant="warning" className={className}>
+        <TriangleAlert />
+        {warningCount} {warningCount === 1 ? "warning" : "warnings"}
+      </StatusBadge>
+    )
+  }
+  return (
+    <StatusBadge variant="valid" className={className}>
+      <CircleCheck />
+      Valid
+    </StatusBadge>
   )
 }

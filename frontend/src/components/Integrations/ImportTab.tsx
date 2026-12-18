@@ -143,9 +143,12 @@ export default function ImportTab() {
     })
   }
 
-  const hasActive = (imports.data?.data ?? []).some(
+  const activeImport = (imports.data?.data ?? []).find(
     (imp) => imp.status === "pending" || imp.status === "running",
   )
+  const accessionInvalid =
+    accession.trim() !== "" &&
+    !ACCESSION_RE.test(accession.trim().toUpperCase())
 
   return (
     <div className="flex flex-col gap-6" data-testid="import-tab">
@@ -187,7 +190,13 @@ export default function ImportTab() {
                 value={accession}
                 onChange={(event) => setAccession(event.target.value)}
                 data-testid="import-accession"
+                aria-invalid={accessionInvalid}
               />
+              {accessionInvalid ? (
+                <p className="text-xs text-destructive">
+                  GEO accessions look like GSE100001 (GSE + digits)
+                </p>
+              ) : null}
             </div>
             <div className="flex flex-col gap-2">
               <Label>Target project (optional)</Label>
@@ -255,16 +264,18 @@ export default function ImportTab() {
           <div className="flex items-center gap-3">
             <Button
               onClick={submit}
-              disabled={createImport.isPending}
+              disabled={
+                createImport.isPending || accessionInvalid || !accession.trim()
+              }
               data-testid="import-submit"
             >
               <Download className="mr-2 size-4" />
               {createImport.isPending ? "Queueing…" : "Start import"}
             </Button>
-            {hasActive && (
+            {activeImport && (
               <span className="flex items-center gap-2 text-sm text-muted-foreground">
                 <RefreshCw className="size-3 animate-spin" />
-                Fetching from NCBI…
+                Fetching {activeImport.accession} from NCBI…
               </span>
             )}
           </div>

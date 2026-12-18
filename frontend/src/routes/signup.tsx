@@ -142,6 +142,9 @@ function SignUp() {
                       {...field}
                     />
                   </FormControl>
+                  <p className="text-xs text-muted-foreground">
+                    At least 8 characters.
+                  </p>
                   <FormMessage />
                 </FormItem>
               )}

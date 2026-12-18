@@ -113,7 +113,7 @@ export function DocumentChat({ documentId }: DocumentChatProps) {
               </h3>
               <p className="text-muted-foreground max-w-sm">
                 Ask me to explain any part in plain language, like "What does
-                this charge mean?"
+                this variant mean?"
               </p>
             </div>
           ) : (

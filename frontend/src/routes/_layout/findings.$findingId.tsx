@@ -11,13 +11,13 @@ import {
   ShieldCheck,
 } from "lucide-react"
 import { useState } from "react"
-
 import type {
   FindingEvidencePublic,
   FindingPublic,
   FindingValidationResult,
   ProvenanceEventPublic,
 } from "@/client"
+import { RunsService } from "@/client"
 import { EmptyState } from "@/components/Common/EmptyState"
 import { Panel } from "@/components/Common/Panel"
 import {
@@ -37,9 +37,19 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { LoadingButton } from "@/components/ui/loading-button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import useCustomToast from "@/hooks/useCustomToast"
+import { documentsApi } from "@/services/documents"
 import { findingsApi } from "@/services/findings"
+import { hierarchyApi } from "@/services/hierarchy"
 import { provenanceApi } from "@/services/provenance"
+import { apiErrorMessage } from "@/utils/errors"
 
 export const Route = createFileRoute("/_layout/findings/$findingId")({
   component: FindingDetail,
@@ -162,7 +172,7 @@ function FindingDetail() {
       // The server owns the claim-to-evidence rule; surface it inline and let
       // the researcher act on the claim again.
       setPublishOpen(false)
-      showErrorToast(`Publishing refused: ${String(error)}`)
+      showErrorToast(`Publishing refused: ${apiErrorMessage(error)}`)
     },
   })
 
@@ -174,7 +184,7 @@ function FindingDetail() {
       invalidate()
     },
     onError: (error) => {
-      showErrorToast(`Retraction refused: ${String(error)}`)
+      showErrorToast(`Retraction refused: ${apiErrorMessage(error)}`)
     },
   })
 
@@ -190,7 +200,7 @@ function FindingDetail() {
       invalidate()
     },
     onError: (error) => {
-      showErrorToast(`Edit refused: ${String(error)}`)
+      showErrorToast(`Edit refused: ${apiErrorMessage(error)}`)
     },
   })
 
@@ -202,7 +212,22 @@ function FindingDetail() {
       invalidate()
     },
     onError: (error) => {
-      showErrorToast(`Removal refused: ${String(error)}`)
+      showErrorToast(`Removal refused: ${apiErrorMessage(error)}`)
+    },
+  })
+
+  const addEvidenceMutation = useMutation({
+    mutationFn: (payload: {
+      target_type: "document" | "run"
+      target_id: string
+      role: "primary" | "supporting" | "contradicting"
+    }) => findingsApi.addEvidence(findingId, payload),
+    onSuccess: () => {
+      showSuccessToast("Evidence reference attached")
+      invalidate()
+    },
+    onError: (error) => {
+      showErrorToast(`Attach refused: ${apiErrorMessage(error)}`)
     },
   })
 
@@ -389,6 +414,9 @@ function FindingDetail() {
           <EvidenceSection
             rows={finding.evidence ?? []}
             frozen={isPublished}
+            projectId={finding.project_id}
+            attaching={addEvidenceMutation.isPending}
+            onAdd={(payload) => addEvidenceMutation.mutate(payload)}
             onRemove={(evidenceId) => removeEvidenceMutation.mutate(evidenceId)}
           />
         </div>
@@ -469,6 +497,14 @@ function FindingDetail() {
               Publishing records the claim as it stands — it becomes versioned
               history. The claim must already carry at least one primary
               reference; the server refuses otherwise.
+              {(finding.evidence ?? []).some(
+                (row) => row.role === "primary",
+              ) ? null : (
+                <span className="mt-2 block font-medium text-destructive">
+                  This finding has no primary evidence yet — attach one in the
+                  Evidence section below before publishing.
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
@@ -568,12 +604,61 @@ function FindingDetail() {
 function EvidenceSection({
   rows,
   frozen,
+  projectId,
+  attaching,
+  onAdd,
   onRemove,
 }: {
   rows: FindingEvidencePublic[]
   frozen: boolean
+  projectId: string
+  attaching: boolean
+  onAdd: (payload: {
+    target_type: "document" | "run"
+    target_id: string
+    role: "primary" | "supporting" | "contradicting"
+  }) => void
   onRemove: (evidenceId: string) => void
 }) {
+  const [target, setTarget] = useState("")
+  const [role, setRole] = useState<"primary" | "supporting" | "contradicting">(
+    "primary",
+  )
+
+  const { data: tree } = useQuery({
+    queryKey: ["hierarchyAttachEvidence"],
+    queryFn: () => hierarchyApi.listProjectsTree(),
+    enabled: !frozen,
+  })
+  const { data: documents } = useQuery({
+    queryKey: ["documentsAttachEvidence"],
+    queryFn: () => documentsApi.listDocuments({ limit: 500 }),
+    enabled: !frozen,
+  })
+  const { data: runs } = useQuery({
+    queryKey: ["runsAttachEvidence", projectId],
+    queryFn: () => RunsService.listProjectRuns({ projectId, limit: 100 }),
+    enabled: !frozen,
+  })
+
+  const project = (tree?.data ?? []).find((entry) => entry.id === projectId)
+  const sampleIds = new Set(
+    (project?.experiments ?? []).flatMap((experiment) =>
+      (experiment.samples ?? []).map((sample) => sample.id),
+    ),
+  )
+  const attached = new Set(
+    rows.map((row) => `${row.target_type}:${row.target_id}`),
+  )
+  const documentOptions = (documents?.data ?? []).filter(
+    (document) =>
+      document.sample_id &&
+      sampleIds.has(document.sample_id) &&
+      !attached.has(`document:${document.id}`),
+  )
+  const runOptions = (runs?.data ?? []).filter(
+    (run) => run.status === "succeeded" && !attached.has(`run:${run.id}`),
+  )
   return (
     <Panel
       title="Evidence"
@@ -632,7 +717,72 @@ function EvidenceSection({
         <p className="mt-3 text-[11px] text-muted-foreground">
           Published claims keep their evidence set frozen until retraction.
         </p>
-      ) : null}
+      ) : (
+        <div
+          className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3"
+          data-testid="attach-evidence"
+        >
+          <Select value={target} onValueChange={setTarget}>
+            <SelectTrigger
+              className="h-8 min-w-56 flex-1 text-xs"
+              aria-label="Evidence to attach"
+            >
+              <SelectValue placeholder="Attach a document or succeeded run…" />
+            </SelectTrigger>
+            <SelectContent>
+              {documentOptions.map((document) => (
+                <SelectItem key={document.id} value={`document:${document.id}`}>
+                  {document.filename ?? document.id} (document)
+                </SelectItem>
+              ))}
+              {runOptions.map((run) => (
+                <SelectItem key={run.id} value={`run:${run.id}`}>
+                  {run.tool_name} (run)
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={role}
+            onValueChange={(value) =>
+              setRole(value as "primary" | "supporting" | "contradicting")
+            }
+          >
+            <SelectTrigger className="h-8 w-32 text-xs" aria-label="Role">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="primary">primary</SelectItem>
+              <SelectItem value="supporting">supporting</SelectItem>
+              <SelectItem value="contradicting">contradicting</SelectItem>
+            </SelectContent>
+          </Select>
+          <LoadingButton
+            size="sm"
+            className="h-8 text-xs"
+            loading={attaching}
+            disabled={!target}
+            data-testid="attach-evidence-button"
+            onClick={() => {
+              const [targetType, targetId] = target.split(":", 2)
+              onAdd({
+                target_type: targetType as "document" | "run",
+                target_id: targetId,
+                role,
+              })
+              setTarget("")
+            }}
+          >
+            Attach evidence
+          </LoadingButton>
+          {documentOptions.length === 0 && runOptions.length === 0 ? (
+            <p className="w-full text-[11px] text-muted-foreground">
+              No unattached documents or succeeded runs in this project yet —
+              upload data or run an analysis first.
+            </p>
+          ) : null}
+        </div>
+      )}
     </Panel>
   )
 }

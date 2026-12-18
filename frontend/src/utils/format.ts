@@ -1,5 +1,15 @@
+/**
+ * Parse a server timestamp. The API emits naive UTC datetimes (no offset);
+ * `new Date(...)` would read those as local time and render them hours in
+ * the future (audit issue 106). Treat offset-less strings as UTC.
+ */
+export function parseServerDate(dateString: string): Date {
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(dateString.trim())
+  return new Date(hasOffset ? dateString : `${dateString}Z`)
+}
+
 export function formatDate(dateString: string): string {
-  const date = new Date(dateString)
+  const date = parseServerDate(dateString)
   if (Number.isNaN(date.getTime())) {
     return dateString
   }
@@ -11,7 +21,7 @@ export function formatDate(dateString: string): string {
 }
 
 export function formatTime(dateString: string): string {
-  const date = new Date(dateString)
+  const date = parseServerDate(dateString)
   if (Number.isNaN(date.getTime())) {
     return dateString
   }
@@ -34,7 +44,7 @@ export function formatRelativeTime(
   dateString: string,
   now: Date = new Date(),
 ): string {
-  const date = new Date(dateString)
+  const date = parseServerDate(dateString)
   if (Number.isNaN(date.getTime())) {
     return dateString
   }
