@@ -16,6 +16,7 @@ import {
   consensusManifestFilename,
 } from "@/components/Documents/consensusExport"
 import { consensusMarkerOffsets } from "@/components/Documents/consensusOffsets"
+import EvidencePanel from "@/components/Documents/EvidencePanel"
 import GenomicsTrack from "@/components/Documents/GenomicsTrack"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -572,6 +573,25 @@ export default function ConsensusPanel({
           <ConsequencePanel
             documentId={document.id}
             artifact={artifact}
+            onSelectVariant={(idx) => {
+              const offset = consensusMarkerOffsets(
+                artifact.applied,
+                artifact.params.start,
+              )[idx]
+              if (offset !== undefined) setSelectedOffset(offset)
+            }}
+          />
+          <EvidencePanel
+            documentId={document.id}
+            artifact={artifact}
+            selectedVariantIndex={(() => {
+              if (selectedOffset === null) return null
+              const idx = consensusMarkerOffsets(
+                artifact.applied,
+                artifact.params.start,
+              ).indexOf(selectedOffset)
+              return idx >= 0 ? idx : null
+            })()}
             onSelectVariant={(idx) => {
               const offset = consensusMarkerOffsets(
                 artifact.applied,

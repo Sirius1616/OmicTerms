@@ -33,7 +33,7 @@ from app.models import (
     Project,
     Sample,
 )
-from app.services import consensus, runs, vep
+from app.services import consensus, runs, variant_badges, vep
 
 router = APIRouter(tags=["consensus"])
 
@@ -441,5 +441,31 @@ def annotate_consensus_variants(
     reconstruction view."""
     _owned_variants_document(session, current_user, document_id)
     return vep.annotate_variants(
+        body.assembly, [v.model_dump() for v in body.variants]
+    )
+
+
+class EvidenceRequest(BaseModel):
+    """Applied variants for evidence badges (issue 133). Capped at 50:
+    gnomAD/ClinVar are per-variant lookups, not bulk annotation. Only
+    coordinates and alleles are sent upstream."""
+
+    assembly: Literal["GRCh38", "GRCh37"] = "GRCh38"
+    variants: list[AnnotateVariantIn] = Field(max_length=50)
+
+
+@router.post("/documents/{document_id}/consensus/evidence")
+def evidence_consensus_variants(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+    body: EvidenceRequest,
+) -> dict[str, Any]:
+    """gnomAD + ClinVar evidence badges for applied variants (issue
+    133). Same ownership rule as the other consensus endpoints. Each
+    source degrades independently to ``unavailable``/``not_observed``
+    with stamps; never a 5xx that blocks the reconstruction view."""
+    _owned_variants_document(session, current_user, document_id)
+    return variant_badges.annotate_evidence(
         body.assembly, [v.model_dump() for v in body.variants]
     )

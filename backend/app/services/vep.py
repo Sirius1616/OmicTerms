@@ -108,6 +108,11 @@ def _shape(
         "amino_acids": picked.get("amino_acids"),
         "protein_start": picked.get("protein_start"),
         "protein_end": picked.get("protein_end"),
+        # AlphaMissense (issue 133): computational prediction for
+        # missense variants only, served by Ensembl VEP under
+        # CC BY 4.0 (DeepMind). Absent for non-missense — shown as
+        # not applicable, never as a zero score.
+        "alphamissense": picked.get("alphamissense"),
     }
 
 
@@ -148,6 +153,7 @@ def annotate_variants(
             "mane": 1,
             "canonical": 1,
             "hgvs": 1,
+            "AlphaMissense": 1,
         }
         try:
             with httpx.Client() as client:
