@@ -14,7 +14,7 @@ consensus runs, newest first, so the panel history survives reload
 (issue 119).
 """
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
@@ -33,7 +33,7 @@ from app.models import (
     Project,
     Sample,
 )
-from app.services import consensus, runs
+from app.services import consensus, runs, vep
 
 router = APIRouter(tags=["consensus"])
 
@@ -409,4 +409,37 @@ def list_consensus_runs(
         document_id=document.id,
         data=[AnalysisRunPublic.model_validate(run) for run in page],
         count=len(history),
+    )
+
+
+class AnnotateVariantIn(BaseModel):
+    chrom: str = Field(max_length=16)
+    pos: int = Field(ge=1)
+    ref: str = Field(max_length=1000)
+    alt: str = Field(max_length=1000)
+
+
+class AnnotateRequest(BaseModel):
+    """Applied variants to annotate (issue 129). Only coordinates and
+    alleles are sent upstream to Ensembl VEP."""
+
+    assembly: Literal["GRCh38", "GRCh37"] = "GRCh38"
+    variants: list[AnnotateVariantIn] = Field(max_length=200)
+
+
+@router.post("/documents/{document_id}/consensus/annotate")
+def annotate_consensus_variants(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+    body: AnnotateRequest,
+) -> dict[str, Any]:
+    """Transcript/consequence annotation for applied variants via
+    Ensembl VEP REST (issue 129). Same ownership rule as the other
+    consensus endpoints. Upstream failure returns status
+    ``unavailable`` with a source stamp, never a 5xx that blocks the
+    reconstruction view."""
+    _owned_variants_document(session, current_user, document_id)
+    return vep.annotate_variants(
+        body.assembly, [v.model_dump() for v in body.variants]
     )
