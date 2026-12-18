@@ -5,6 +5,7 @@ import { DevFixtureBadge } from "@/components/Common/DevFixtureBadge"
 import { Footer } from "@/components/Common/Footer"
 import { GlobalSearch } from "@/components/Common/GlobalSearch"
 import { NotificationsBell } from "@/components/Common/NotificationsBell"
+import { LandingPage } from "@/components/Landing/LandingPage"
 import AppSidebar from "@/components/Sidebar/AppSidebar"
 import {
   SidebarInset,
@@ -15,8 +16,11 @@ import { isLoggedIn } from "@/hooks/useAuth"
 
 export const Route = createFileRoute("/_layout")({
   component: Layout,
-  beforeLoad: async () => {
-    if (!isLoggedIn()) {
+  beforeLoad: async ({ location }) => {
+    // The root path is public: unauthenticated visitors see the landing
+    // page there, authenticated users see the dashboard. Every other
+    // route in this layout stays protected and redirects to login.
+    if (!isLoggedIn() && location.pathname !== "/") {
       throw redirect({
         to: "/login",
       })
@@ -25,6 +29,10 @@ export const Route = createFileRoute("/_layout")({
 })
 
 function Layout() {
+  if (!isLoggedIn()) {
+    return <LandingPage />
+  }
+
   return (
     <SidebarProvider>
       <AppSidebar />

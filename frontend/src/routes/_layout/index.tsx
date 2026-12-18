@@ -11,7 +11,7 @@ import { RecentFilesPanel } from "@/components/Dashboard/RecentFilesPanel"
 import { SummaryCards } from "@/components/Dashboard/SummaryCards"
 import { WelcomeBanner } from "@/components/Dashboard/WelcomeBanner"
 import { CreateFindingDialog } from "@/components/Findings/CreateFindingDialog"
-import useAuth from "@/hooks/useAuth"
+import useAuth, { isLoggedIn } from "@/hooks/useAuth"
 import { useDashboardData } from "@/hooks/useDashboardData"
 
 export const Route = createFileRoute("/_layout/")({
@@ -19,7 +19,9 @@ export const Route = createFileRoute("/_layout/")({
   head: () => ({
     meta: [
       {
-        title: "Dashboard - OmicTerms",
+        title: isLoggedIn()
+          ? "Dashboard - OmicTerms"
+          : "OmicTerms — Provenance-first multi-omics workspace",
       },
     ],
   }),
