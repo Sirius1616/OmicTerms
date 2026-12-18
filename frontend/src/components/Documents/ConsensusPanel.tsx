@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Copy, Dna, Download, History, Link2, MapPin } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { EmptyState } from "@/components/Common/EmptyState"
-import ConsensusHelix from "@/components/Documents/ConsensusHelix"
+import BasePairExplorer from "@/components/Documents/BasePairExplorer"
 import {
   formatConsensusCounts,
   resolveConsensusCounts,
@@ -14,6 +14,7 @@ import {
   consensusFastaFilename,
   consensusManifestFilename,
 } from "@/components/Documents/consensusExport"
+import { consensusMarkerOffsets } from "@/components/Documents/consensusOffsets"
 import GenomicsTrack from "@/components/Documents/GenomicsTrack"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -148,6 +149,9 @@ export default function ConsensusPanel({
     label: string
     nonce: number
   } | null>(null)
+  // Issue 128: selected consensus offset for the basepair explorer;
+  // null until a run loads, then defaults to the first applied variant.
+  const [selectedOffset, setSelectedOffset] = useState<number | null>(null)
   const queryClient = useQueryClient()
   // Issue 118: the region prefills once from the document's own
   // variants; any manual edit (or chip click) marks it touched and
@@ -552,7 +556,18 @@ export default function ConsensusPanel({
             highlightedVariantKey={highlight?.key ?? null}
             highlightNonce={highlight?.nonce ?? 0}
           />
-          <ConsensusHelix artifact={artifact} />
+          <BasePairExplorer
+            artifact={artifact}
+            selectedOffset={
+              selectedOffset ??
+              consensusMarkerOffsets(
+                artifact.applied,
+                artifact.params.start,
+              )[0] ??
+              0
+            }
+            onSelectOffset={setSelectedOffset}
+          />
           <ConsensusExportPanel
             artifact={artifact}
             documentSha256={
@@ -565,13 +580,20 @@ export default function ConsensusPanel({
             key={`applied-${runId ?? "none"}`}
             artifact={artifact}
             highlightedVariantKey={highlight?.key ?? null}
-            onSelectVariant={(entry) =>
+            onSelectVariant={(entry) => {
               setHighlight((previous) => ({
                 key: appliedVariantKey(entry),
                 label: `${displayChrom(entry.chrom)}:${entry.pos} ${entry.ref} to ${entry.alt}`,
                 nonce: (previous?.nonce ?? 0) + 1,
               }))
-            }
+              // Issue 128: sync the basepair explorer to the variant.
+              const idx = artifact.applied.indexOf(entry)
+              const offset = consensusMarkerOffsets(
+                artifact.applied,
+                artifact.params.start,
+              )[idx]
+              if (offset !== undefined) setSelectedOffset(offset)
+            }}
           />
           {currentRun?.status === "succeeded" ? (
             <AttachEvidencePanel
