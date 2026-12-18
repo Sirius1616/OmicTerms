@@ -160,12 +160,15 @@ def recover_stale_import_jobs(
     recovered = 0
     for job in active:
         started = job.started_at or job.created_at
-        if started is not None and _as_utc(started) < cutoff:
-            if fail_job(
+        if (
+            started is not None
+            and _as_utc(started) < cutoff
+            and fail_job(
                 session,
                 job.id,
                 "Import interrupted before completion (server restart or "
                 "timeout). Please retry the import.",
-            ):
-                recovered += 1
+            )
+        ):
+            recovered += 1
     return recovered

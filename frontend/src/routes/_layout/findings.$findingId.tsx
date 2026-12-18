@@ -289,11 +289,14 @@ function FindingDetail() {
             />
             <span className="text-[11px] text-muted-foreground">
               v{finding.version} · updated{" "}
-              {parseServerDate(finding.updated_at).toLocaleDateString(undefined, {
-                year: "numeric",
-                month: "short",
-                day: "numeric",
-              })}
+              {parseServerDate(finding.updated_at).toLocaleDateString(
+                undefined,
+                {
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                },
+              )}
             </span>
           </div>
         </div>
@@ -444,12 +447,15 @@ function FindingDetail() {
                       {findingActivityText(event)}
                     </span>
                     <span className="ml-2 text-muted-foreground">
-                      {parseServerDate(event.occurred_at).toLocaleString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
+                      {parseServerDate(event.occurred_at).toLocaleString(
+                        undefined,
+                        {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        },
+                      )}
                     </span>
                   </li>
                 ))}
@@ -475,7 +481,8 @@ function FindingDetail() {
                       {entry.title}
                     </span>
                     <span className="ml-2 text-muted-foreground">
-                      ({parseServerDate(entry.recorded_at).toLocaleDateString()})
+                      ({parseServerDate(entry.recorded_at).toLocaleDateString()}
+                      )
                     </span>
                   </li>
                 ))}
