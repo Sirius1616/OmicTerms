@@ -53,6 +53,19 @@ Policies (deliberate, documented):
   ``N``; it is spelled as written.)
 - **Overlaps**: overlapping spans are resolved deterministically; the second
   overlapping record is skipped with ``overlaps_previous``.
+- **Region scope (issue 115)**: a record fully outside the region — another
+  contig, or a same-contig span that does not overlap the region at all —
+  is *counted* (``counts.out_of_region``), never listed in ``skipped``: a
+  real exome VCF would otherwise emit ~100k ``not_in_region`` rows into
+  the artifact. Only in-region skips are listed, including a record that
+  overlaps a region edge but extends past it (``extends_outside_region``)
+  — it is region-relevant, so it stays visible. Region membership is
+  decided before allele/FILTER/genotype checks, so an invalid or symbolic
+  record far outside the region is counted as out-of-region, not listed.
+  ``counts.skipped`` remains the backward-compatible total
+  (``skipped_in_region + out_of_region``), and ``skipped_reasons`` keeps a
+  ``not_in_region`` *count* (never rows) so the reason counts still sum
+  to ``counts.skipped``.
 - **Region honesty**: regions beyond the bundled GRCh38 contig lengths (or
   the VCF's own ``##contig`` declarations) are refused, never truncated.
 """
@@ -453,10 +466,13 @@ def classify_and_apply(
     region_chrom: str,
     *,
     include_filtered: bool = False,
-) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], int]:
     """Apply the region's records onto ``reference`` deterministically.
 
-    Returns (consensus_sequence, applied, skipped). Records are processed in
+    Returns (consensus_sequence, applied, skipped, out_of_region_count),
+    where ``skipped`` lists only in-region skips (including
+    ``extends_outside_region`` edge overlaps) and fully out-of-region
+    records are counted, not listed (issue 115). Records are processed in
     ascending POS order; each carries one machine-readable skip reason or is
     applied once. Non-PASS records (FILTER neither "PASS" nor ".") are
     skipped with ``filter_not_pass`` unless ``include_filtered`` is set.
@@ -471,6 +487,7 @@ def classify_and_apply(
     region_contig = normalize_chrom(region_chrom)
     in_region: list[tuple[VariantRecord, str]] = []
     skipped: list[dict[str, Any]] = []
+    out_of_region = 0
 
     def entry(
         record: VariantRecord, alt: str | None = None
@@ -494,7 +511,15 @@ def classify_and_apply(
         records, key=lambda r: (r.pos, r.ref, r.alt, r.line_number)
     ):
         if record.chrom != region_contig:
-            skip(record, "not_in_region")
+            out_of_region += 1  # counted, never listed (issue 115)
+            continue
+        # Region membership before allele checks, so invalid/symbolic
+        # records far outside the region cannot flood the skipped list.
+        # The span is at least the single POS base (an empty REF is then
+        # still judged in-region as invalid_allele, not counted away).
+        record_end0 = record.pos - 1 + max(len(record.ref), 1)
+        if record_end0 <= region_start0 or (record.pos - 1) >= region_end0:
+            out_of_region += 1
             continue
         alts = _record_alts(record)
         if SYMBOLIC_RE.fullmatch(record.ref) or any(
@@ -508,10 +533,6 @@ def classify_and_apply(
             # XYZ, IUPAC codes (R, Y, ...), breakends (A[7:100[), empty
             # alleles: never spliced into the consensus verbatim.
             skip(record, "invalid_allele")
-            continue
-        record_end0 = record.pos - 1 + len(record.ref)  # 0-based exclusive
-        if record_end0 <= region_start0 or record.pos > region_end0:
-            skip(record, "not_in_region")
             continue
         if (record.pos - 1) < region_start0 or record_end0 > region_end0:
             skip(record, "extends_outside_region")
@@ -557,7 +578,10 @@ def classify_and_apply(
         prev_end0 = record_end0
         applied.append(entry(record, alt=selected_alt))
     parts.append(reference_upper[cursor:])
-    return "".join(parts), applied, skipped
+    # Listed skips in position order, whichever pass produced them
+    # (ref_mismatch/overlaps_previous are found in the second pass).
+    skipped.sort(key=lambda entry: (entry["pos"], entry["line"]))
+    return "".join(parts), applied, skipped, out_of_region
 
 
 def header_contig_lengths(document: Document) -> dict[str, int]:
@@ -618,7 +642,7 @@ def build_consensus_payload(
     reference = ucsc.fetch_reference_sequence(
         resolved_genome, chrom, start0, end0
     )
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, out_of_region = classify_and_apply(
         reference.sequence,
         start0,
         end0,
@@ -666,7 +690,12 @@ def build_consensus_payload(
         "counts": {
             "records": len(records),
             "applied": len(applied),
-            "skipped": len(skipped),
+            # Backward-compatible total: every record is applied, listed
+            # as an in-region skip, or counted out-of-region (issue 115),
+            # so records == applied + skipped always holds.
+            "skipped": len(skipped) + out_of_region,
+            "skipped_in_region": len(skipped),
+            "out_of_region": out_of_region,
         },
     }
 
@@ -722,7 +751,9 @@ def execute_consensus(
                 "cache_hit": payload["reference"]["cache_hit"],
             },
             "counts": payload["counts"],
-            "skipped_reasons": _count_reasons(payload["skipped"]),
+            "skipped_reasons": _count_reasons(
+                payload["skipped"], payload["counts"]["out_of_region"]
+            ),
             "chemistry": {
                 "gc_percent": payload["chemistry"]["gc_percent"],
                 "tm_celsius": payload["chemistry"]["tm_celsius"],
@@ -764,9 +795,17 @@ def execute_consensus(
         return run
 
 
-def _count_reasons(skipped: list[dict[str, Any]]) -> dict[str, int]:
+def _count_reasons(
+    skipped: list[dict[str, Any]], out_of_region: int = 0
+) -> dict[str, int]:
+    """Reason counts for the listed in-region skips, plus the
+    out-of-region records as a bare ``not_in_region`` count (issue 115):
+    the numbers stay accurate and sum to ``counts.skipped`` without
+    listing every out-of-region record."""
     counts: dict[str, int] = {}
     for entry in skipped:
         reason = entry["reason"]
         counts[reason] = counts.get(reason, 0) + 1
+    if out_of_region:
+        counts["not_in_region"] = counts.get("not_in_region", 0) + out_of_region
     return counts

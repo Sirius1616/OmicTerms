@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 
 import { EmptyState } from "@/components/Common/EmptyState"
 import ChemistrySummary from "@/components/Documents/ChemistrySummary"
+import { formatConsensusCounts } from "@/components/Documents/consensusCounts"
 import {
   consensusMarkerOffsets,
   referenceMarkerOffsets,
@@ -113,9 +114,8 @@ export default function GenomicsTrack({
           <Badge variant="secondary" data-testid="consensus-genome">
             {artifact.reference.accession}
           </Badge>
-          <Badge variant="outline">
-            {artifact.counts.applied} applied · {artifact.counts.skipped}{" "}
-            skipped
+          <Badge variant="outline" data-testid="consensus-counts-badge">
+            {formatConsensusCounts(artifact.counts)}
           </Badge>
           <Badge variant="outline">{artifact.params.region_bp} bp region</Badge>
           {artifact.reference.cache_hit ? (

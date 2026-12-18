@@ -188,6 +188,8 @@ def test_consensus_run_succeeds_end_to_end(
         "records": 4,
         "applied": 1,
         "skipped": 3,
+    "skipped_in_region": 3,
+    "out_of_region": 0,
     }
     assert run["runtime_info"]["skipped_reasons"] == {
         "no_alt_genotype": 1,
@@ -455,6 +457,8 @@ def test_consensus_skips_non_pass_by_default_and_stamps_params(
         "records": 2,
         "applied": 1,
         "skipped": 1,
+    "skipped_in_region": 1,
+    "out_of_region": 0,
     }
     assert run["runtime_info"]["skipped_reasons"] == {"filter_not_pass": 1}
     assert run["runtime_info"]["region"]["include_filtered"] is False
@@ -494,6 +498,8 @@ def test_consensus_include_filtered_opt_in_applies_and_stamps_params(
         "records": 2,
         "applied": 2,
         "skipped": 0,
+    "skipped_in_region": 0,
+    "out_of_region": 0,
     }
     assert run["runtime_info"]["region"]["include_filtered"] is True
 
@@ -537,6 +543,8 @@ def test_consensus_allele_and_genotype_validation_end_to_end(
         "records": 4,
         "applied": 1,
         "skipped": 3,
+    "skipped_in_region": 3,
+    "out_of_region": 0,
     }
     assert run["runtime_info"]["skipped_reasons"] == {
         "invalid_allele": 1,
@@ -555,3 +563,61 @@ def test_consensus_allele_and_genotype_validation_end_to_end(
         "invalid_genotype",
         "ref_unverifiable",
     ]
+
+
+def _vcf_with_out_of_region_records() -> bytes:
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=1000>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+        "chr1\t2\t.\tC\tG\t.\tPASS\t.\tGT\t0/1",  # applies
+        "chr1\t5\t.\tA\tT\t.\tPASS\t.\tGT\t0/0",  # no_alt_genotype
+        # Overlaps the region edge (29-32 vs region 1-30): listed.
+        "chr1\t29\t.\tACGT\tA\t.\tPASS\t.\tGT\t0/1",
+        "chr2\t5\t.\tA\tT\t.\tPASS\t.\tGT\t0/1",  # other contig
+        "chr1\t500\t.\tA\tT\t.\tPASS\t.\tGT\t0/1",  # same contig, far
+        "chr1\t900\t.\tA\tXYZ\t.\tPASS\t.\tGT\t0/1",  # invalid, far
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def test_consensus_out_of_region_records_counted_not_listed(
+    upload_env, ucsc_mock, client, session
+):
+    # Issue 115: the artifact lists only in-region skips; out-of-region
+    # records appear in counts (and as a bare not_in_region reason count)
+    # so totals still account for every record in the file.
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(
+        client, owner, sample_id, _vcf_with_out_of_region_records()
+    )
+    run = _queue_consensus(
+        client, owner, document["id"], {"chrom": "chr1", "start": 1, "end": 30}
+    )
+    assert run["status"] == "succeeded"
+    expected_counts = {
+        "records": 6,
+        "applied": 1,
+        "skipped": 5,  # backward-compatible total
+        "skipped_in_region": 2,
+        "out_of_region": 3,
+    }
+    assert run["runtime_info"]["counts"] == expected_counts
+    assert run["runtime_info"]["skipped_reasons"] == {
+        "no_alt_genotype": 1,
+        "extends_outside_region": 1,
+        "not_in_region": 3,
+    }
+
+    payload = _consensus_payload(client, owner, run)
+    assert payload["counts"] == expected_counts
+    assert [(entry["pos"], entry["reason"]) for entry in payload["skipped"]] == [
+        (5, "no_alt_genotype"),
+        (29, "extends_outside_region"),
+    ]
+    counts = payload["counts"]
+    assert counts["records"] == counts["applied"] + counts["skipped"]
+    assert counts["skipped"] == (
+        counts["skipped_in_region"] + counts["out_of_region"]
+    )
