@@ -26,6 +26,7 @@ import useCustomToast from "@/hooks/useCustomToast"
 import { documentsApi } from "@/services/documents"
 import { findingsApi } from "@/services/findings"
 import { hierarchyApi } from "@/services/hierarchy"
+import { apiErrorMessage } from "@/utils/errors"
 
 /**
  * Story 31 — create a research claim tied to material: pick the project,
@@ -145,7 +146,7 @@ export function CreateFindingDialog({
     },
     onError: (error) => {
       // Rule errors (e.g. unknown evidence target) carry the server rule.
-      showErrorToast(`Failed to create finding: ${String(error)}`)
+      showErrorToast(`Failed to create finding: ${apiErrorMessage(error)}`)
     },
   })
 
