@@ -3,6 +3,7 @@ import { Copy, Dna, Download, History, Link2, MapPin } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { EmptyState } from "@/components/Common/EmptyState"
 import BasePairExplorer from "@/components/Documents/BasePairExplorer"
+import ConsequencePanel from "@/components/Documents/ConsequencePanel"
 import {
   formatConsensusCounts,
   resolveConsensusCounts,
@@ -567,6 +568,17 @@ export default function ConsensusPanel({
               0
             }
             onSelectOffset={setSelectedOffset}
+          />
+          <ConsequencePanel
+            documentId={document.id}
+            artifact={artifact}
+            onSelectVariant={(idx) => {
+              const offset = consensusMarkerOffsets(
+                artifact.applied,
+                artifact.params.start,
+              )[idx]
+              if (offset !== undefined) setSelectedOffset(offset)
+            }}
           />
           <ConsensusExportPanel
             artifact={artifact}
