@@ -13,6 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -36,6 +37,8 @@ const REASON_EXPLANATIONS: Record<string, string> = {
   overlaps_previous:
     "Overlaps an already applied variant — kept the first, deterministic.",
   no_alt_genotype: "No sample carries an ALT allele (all reference/missing).",
+  filter_not_pass:
+    "FILTER is not PASS — the variant failed quality filters and was not applied.",
 }
 
 type RunCounts = { records: number; applied: number; skipped: number }
@@ -76,6 +79,7 @@ export default function ConsensusPanel({
   const [start, setStart] = useState("1")
   const [end, setEnd] = useState("1000")
   const [genome, setGenome] = useState<"auto" | "hg38" | "hg19">("auto")
+  const [includeFiltered, setIncludeFiltered] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [runId, setRunId] = useState<string | null>(null)
 
@@ -123,6 +127,7 @@ export default function ConsensusPanel({
         start: startPos,
         end: endPos,
         genome: genome === "auto" ? undefined : genome,
+        include_filtered: includeFiltered,
       })
     },
     onSuccess: (queued) => {
@@ -211,6 +216,22 @@ export default function ConsensusPanel({
                   <SelectItem value="hg19">hg19 (GRCh37)</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="consensus-include-filtered"
+                checked={includeFiltered}
+                onCheckedChange={(checked) =>
+                  setIncludeFiltered(checked === true)
+                }
+                data-testid="consensus-include-filtered"
+              />
+              <Label
+                htmlFor="consensus-include-filtered"
+                className="text-sm font-normal"
+              >
+                Include variants that failed FILTER (not PASS)
+              </Label>
             </div>
             <div className="flex items-end">
               <Button
@@ -316,6 +337,11 @@ function SkippedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
             </Badge>
             <span className="font-mono text-xs text-muted-foreground">
               {entry.chrom}:{entry.pos} {entry.ref}→{entry.alt}
+              {entry.id ? ` · ${entry.id}` : ""}
+              {entry.filter && entry.filter !== "."
+                ? ` · FILTER ${entry.filter}`
+                : ""}
+              {entry.qual != null ? ` · QUAL ${entry.qual}` : ""}
             </span>
             <span className="text-xs text-muted-foreground">
               {REASON_EXPLANATIONS[entry.reason] ?? entry.reason}

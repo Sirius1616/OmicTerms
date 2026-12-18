@@ -119,6 +119,7 @@ function artifactPayload() {
       assembly_declared: false,
       document_id: DOCUMENT_ID,
       phasing: "none (union GT — any ALT applies)",
+      include_filtered: false,
     },
     reference: {
       genome: "hg38",
@@ -159,34 +160,62 @@ function artifactPayload() {
     applied: CONSENSUS.applied.map((variant) => ({
       chrom: "1",
       pos: variant.pos,
+      id: null,
       ref: variant.ref,
       alt: variant.alt,
+      qual: 60,
+      filter: "PASS",
+      gt: ["0/1"],
       line: 1,
     })),
     skipped: [
       {
         chrom: "1",
         pos: 1200,
+        id: null,
         ref: "C",
         alt: "A,T",
+        qual: null,
+        filter: "PASS",
+        gt: ["1/2"],
         reason: "multi_allelic",
         line: 2,
       },
       {
         chrom: "1",
         pos: 1800,
+        id: null,
         ref: "T",
         alt: "<DEL>",
+        qual: null,
+        filter: "PASS",
+        gt: ["0/1"],
         reason: "symbolic_or_unrepresentable",
         line: 3,
       },
       {
         chrom: "2",
         pos: 5,
+        id: null,
         ref: "A",
         alt: "G",
+        qual: null,
+        filter: ".",
+        gt: [],
         reason: "not_in_region",
         line: 4,
+      },
+      {
+        chrom: "1",
+        pos: 1500,
+        id: "rs999",
+        ref: "G",
+        alt: "A",
+        qual: 5,
+        filter: "LowQual",
+        gt: ["0/1"],
+        reason: "filter_not_pass",
+        line: 5,
       },
     ],
     counts: { records: 4, applied: 2, skipped: 3 },
@@ -201,6 +230,7 @@ async function mockDocumentAndConsensus(
 ) {
   let runCalls = 0
   let consensusPosts = 0
+  let lastConsensusBody: Record<string, unknown> | null = null
   await page.route(/\/api\/v1\//, (route, request) => {
     const url = new URL(request.url())
     const path = url.pathname
@@ -208,6 +238,7 @@ async function mockDocumentAndConsensus(
 
     if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus`)) {
       consensusPosts += 1
+      lastConsensusBody = request.postDataJSON() as Record<string, unknown>
       return route.fulfill({
         status: 201,
         contentType: "application/json",
@@ -286,7 +317,10 @@ async function mockDocumentAndConsensus(
       body: JSON.stringify(EMPTY_LIST),
     })
   })
-  return { consensusPosts: () => consensusPosts }
+  return {
+    consensusPosts: () => consensusPosts,
+    lastConsensusBody: () => lastConsensusBody,
+  }
 }
 
 test.use({ storageState: { cookies: [], origins: [] } })
@@ -299,7 +333,7 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   )
   const email = `consensus-happy-${Date.now()}@example.com`
   await apiRegister(email)
-  await mockDocumentAndConsensus(page, {
+  const mock = await mockDocumentAndConsensus(page, {
     runStatuses: ["queued", "running", "succeeded", "succeeded"],
   })
 
@@ -315,6 +349,14 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
     "Auto (defaults to hg38)",
   )
 
+  // Issue 113: non-PASS opt-in exists and defaults off
+  const includeFiltered = page.getByTestId("consensus-include-filtered")
+  await expect(includeFiltered).toBeVisible()
+  await expect(includeFiltered).not.toBeChecked()
+  await expect(
+    page.getByText("Include variants that failed FILTER (not PASS)"),
+  ).toBeVisible()
+
   // queue the run; the panel polls queued → running → succeeded
   await page.getByTestId("consensus-chrom").fill("chr1")
   await page.getByTestId("consensus-start").fill(String(REGION_START))
@@ -325,6 +367,7 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
     "succeeded",
     { timeout: 15_000 },
   )
+  expect(mock.lastConsensusBody()?.include_filtered).toBe(false)
 
   // the track renders page 1: ruler rows, coloured bases, markers
   const track = page.getByTestId("consensus-track")
@@ -362,6 +405,10 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   await expect(skipPanel).toContainText("multi_allelic")
   await expect(skipPanel).toContainText("symbolic_or_unrepresentable")
   await expect(skipPanel).toContainText("not_in_region")
+  await expect(skipPanel).toContainText("filter_not_pass")
+  await expect(skipPanel).toContainText("FILTER LowQual")
+  await expect(skipPanel).toContainText("QUAL 5")
+  await expect(skipPanel).toContainText("rs999")
   await expect(page.getByTestId("skipped-variant-row").first()).toContainText(
     "Multiple ALT alleles at one site",
   )
@@ -406,7 +453,7 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
 test("consensus: failed run surfaces the failure reason", async ({ page }) => {
   const email = `consensus-failed-${Date.now()}@example.com`
   await apiRegister(email)
-  await mockDocumentAndConsensus(page, {
+  const mock = await mockDocumentAndConsensus(page, {
     runStatuses: ["queued", "failed", "failed"],
   })
 
@@ -417,7 +464,10 @@ test("consensus: failed run surfaces the failure reason", async ({ page }) => {
   await page.waitForURL("/")
 
   await page.goto(`/documents/${DOCUMENT_ID}`)
+  await page.getByTestId("consensus-include-filtered").click()
+  await expect(page.getByTestId("consensus-include-filtered")).toBeChecked()
   await page.getByTestId("consensus-run-button").click()
+  expect(mock.lastConsensusBody()?.include_filtered).toBe(true)
   await expect(page.getByTestId("consensus-run-status")).toContainText(
     "failed",
     { timeout: 15_000 },

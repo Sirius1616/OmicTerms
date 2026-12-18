@@ -586,6 +586,11 @@ export const ConsensusRequestSchema = {
                 }
             ],
             title: 'Genome'
+        },
+        include_filtered: {
+            type: 'boolean',
+            title: 'Include Filtered',
+            default: false
         }
     },
     type: 'object',
