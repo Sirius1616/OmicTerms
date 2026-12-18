@@ -3,27 +3,61 @@
 Reconstructs a consensus sequence for one reference region by applying a
 variants document's calls onto the fetched reference. Deterministic by
 construction: sorted variant application, explicit machine-readable skip
-reasons, and a union-genotype rule — **the ALT selected by any sample
-applies, provided every carrying sample selects the same ALT** (haplotype
-phasing is explicitly out of scope; the output says so).
+reasons, and an explicit sample choice (issue 117) — **by default the
+first sample in the VCF header; a named sample on request; or the
+labelled synthetic union of all samples** (haplotype phasing is
+explicitly out of scope; the output says so).
 
 Policies (deliberate, documented):
 
 - **Coordinates**: the API takes 1-based inclusive ``start``/``end`` (VCF
   convention); internally everything is 0-based half-open
   (``start0 = start - 1``, ``end0 = end``).
-- **Union GT**: if the VCF has genotype columns, a record applies when any
-  sample carries an ALT and every carrying sample selects the same ALT; an
-  all-reference/missing genotype is skipped with ``no_alt_genotype``. A
-  sample too truncated to carry the GT field is missing for that record —
-  it never hides a carrying later sample. Without genotype columns the file
-  is treated as sites-only and a single ALT applies.
-- **Genotype validity**: every GT allele must be ``.`` (missing) or an
-  integer index within the record's ALT list (0 = REF, 1..n = ALTs). Any
-  other token, or an index past the last ALT (e.g. ``0/2`` with one ALT),
-  skips the whole record with ``invalid_genotype`` — even if another sample
-  looks valid, the record's genotype data is corrupt and the consensus
-  never guesses which part to trust.
+- **Sample selection (issue 117)**: ``sample=None`` selects the first
+  sample column in the ``#CHROM`` header when the VCF has samples — a
+  deliberate change from the old union-of-all-samples default, which
+  reconstructed nobody's genome. ``sample="<name>"`` selects that sample
+  (unknown names refuse the run, listing the available samples);
+  ``sample="union"`` is the old union rule, kept only as an explicitly
+  labelled synthetic option: a record applies when any sample carries an
+  ALT and every carrying sample selects the same ALT. (``"union"`` is
+  therefore a reserved value: a sample literally named ``union`` cannot
+  be selected individually.) The selected sample's GT alone determines
+  carriage and ALT selection; an all-reference/missing genotype for the
+  selection is skipped with ``no_alt_genotype``. A sample too truncated
+  to carry the GT field is missing for that record — in union mode it
+  never hides a carrying later sample. Without sample columns the file
+  is sites-only and a single ALT applies; requesting any sample (union
+  included) for a sites-only file refuses the run, because there is no
+  sample whose genome could be reconstructed.
+- **Het handling (issue 117)**: ``het_mode`` is ``"alt"`` (default; het
+  sites show the ALT, preserving the previous output for a single
+  sample), ``"iupac"``, or ``"mask_n"``. A carrier is ``het`` when its
+  GT mixes the selected ALT with REF, a missing allele, or another ALT
+  (e.g. ``0/1``, ``./1``), and ``hom_alt`` when every called allele is
+  the selected ALT with none missing (``1/1``, haploid ``1``). In union
+  mode a record is ``hom_alt`` when any carrier is hom-alt, else ``het``
+  when every carrier is het. Het SNVs render as the ALT base (``alt``),
+  the IUPAC ambiguity code for REF/ALT (``iupac``: A/G=R, C/T=Y, G/C=S,
+  A/T=W, G/T=K, A/C=M; a pair involving N renders N), or ``N``
+  (``mask_n``). Het indels/MNVs cannot be spelled with one ambiguity
+  code, so ``iupac`` applies the ALT sequence and flags the applied
+  entry ``het_indel_iupac_fallback``; ``mask_n`` replaces the ALT span
+  with Ns of ALT length, preserving the length change. Hom-alt and
+  sites-only records are unaffected by the mode. Applied entries stamp
+  ``genotype_class``, ``het_mode``, the ``rendered_alt`` actually
+  spliced in, and a ``het_note`` whenever a het site was not simply
+  shown as ALT. IUPAC codes in the sequence are non-ACGT for chemistry:
+  GC% excludes them from callable bases, Tm is undefined, and CpG
+  counts treat them conservatively (never as C or G).
+- **Genotype validity**: every GT allele *in scope for the selection*
+  must be ``.`` (missing) or an integer index within the record's ALT
+  list (0 = REF, 1..n = ALTs). Any other token, or an index past the
+  last ALT (e.g. ``0/2`` with one ALT), skips the record with
+  ``invalid_genotype``. In union mode every sample is in scope, so one
+  corrupt sample skips the whole record — the consensus never guesses
+  which part to trust. For a single selected sample, another sample's
+  corrupt GT does not block that sample's consensus.
 - **FILTER honesty**: records whose FILTER is neither ``PASS`` nor ``.``
   (the VCF convention for "no filters applied", treated as unfiltered) are
   skipped with ``filter_not_pass`` unless the caller explicitly opts in with
@@ -35,14 +69,15 @@ Policies (deliberate, documented):
   structural alleles (``<DEL>``, ``*``, ``.``) keep the more specific
   ``symbolic_or_unrepresentable`` reason. Every ALT is validated, even one
   no sample selects: a corrupt ALT list makes the record untrustworthy.
-- **One ALT at a time**: a multi-allelic record applies only when the union
-  genotype unambiguously selects exactly one ALT across all carrying
-  samples (e.g. ``1/1`` or ``0/1`` on ``A>G,T`` applies ``G``; ``0/2``
-  applies ``T``). Carriers selecting different ALTs (``1/2``, or ``0/1`` in
-  one sample and ``0/2`` in another), and sites-only multi-allelic records
-  with no genotype to resolve them, are skipped with ``multi_allelic`` —
-  the consensus never guesses. The applied entry's ``alt`` is the selected
-  ALT; a skipped entry's ``alt`` shows the full comma-joined ALT list.
+- **One ALT at a time**: a multi-allelic record applies only when the
+  selection unambiguously selects exactly one ALT (e.g. ``1/1`` or
+  ``0/1`` on ``A>G,T`` applies ``G``; ``0/2`` applies ``T``). A selected
+  sample carrying two different ALTs (``1/2``), union carriers selecting
+  different ALTs (``0/1`` in one sample and ``0/2`` in another), and
+  sites-only multi-allelic records with no genotype to resolve them, are
+  skipped with ``multi_allelic`` — the consensus never guesses. The
+  applied entry's ``alt`` is the selected ALT; a skipped entry's ``alt``
+  shows the full comma-joined ALT list.
 - **REF honesty**: a record whose REF does not match the fetched reference
   (case-insensitive) is skipped with ``ref_mismatch`` — never force-applied.
   A REF containing ``N`` anywhere (all-N or mixed, e.g. ``AN``) cannot
@@ -111,6 +146,20 @@ SYMBOLIC_RE = re.compile(r"^(?:<[^>]+>|\*|\.)$")
 ALLELE_RE = re.compile(r"^[ACGTN]+$", re.IGNORECASE)
 _CONTIG_RE = re.compile(r"^chr(1[0-9]|2[0-2]|[1-9]|X|Y|M)$")
 
+# Issue 117: sample selection and het rendering. "union" is the reserved
+# sample value for the labelled synthetic union of all samples.
+UNION_SAMPLE = "union"
+HET_MODES = ("alt", "iupac", "mask_n")
+# IUPAC ambiguity code for an unordered REF/ALT base pair (het SNVs).
+_IUPAC_CODES = {
+    frozenset("AG"): "R",
+    frozenset("CT"): "Y",
+    frozenset("GC"): "S",
+    frozenset("AT"): "W",
+    frozenset("GT"): "K",
+    frozenset("AC"): "M",
+}
+
 
 class ConsensusInputError(Exception):
     """An actionable input problem: the run fails with this message, the
@@ -127,7 +176,8 @@ class VariantRecord:
     alt: str  # first ALT allele
     multi_allelic: bool
     has_gt: bool
-    # Union GT: any sample carries a valid non-zero allele index.
+    # Union carriage: any sample carries a valid non-zero allele index.
+    # Per-sample selection reads ``gt`` instead (issue 117).
     carries_alt: bool
     line_number: int
     variant_id: str | None = None  # ID column; "." (missing) becomes None
@@ -224,6 +274,74 @@ def _declared_contig_lengths(text: str) -> dict[str, int]:
         if match and length_match:
             lengths[normalize_chrom(match.group(1))] = int(length_match.group(1))
     return lengths
+
+
+def parse_vcf_sample_names(text: str) -> list[str]:
+    """Sample names from the ``#CHROM`` header line, in column order.
+
+    Columns after FORMAT (the 9th) are samples; a header with only the
+    eight fixed columns (or FORMAT with nothing after it) is sites-only
+    and returns ``[]``. Names are returned as written.
+    """
+    for line in text.splitlines():
+        stripped = line.rstrip("\r")
+        if stripped.startswith("#CHROM"):
+            columns = stripped.split("\t")
+            return columns[9:] if len(columns) > 9 else []
+        if stripped and not stripped.startswith("#"):
+            break  # data before any #CHROM header: no samples to name
+    return []
+
+
+def resolve_sample_selection(
+    sample_names: list[str], requested: str | None
+) -> tuple[str | None, int | None, bool]:
+    """Resolve the ``sample`` request against the VCF header (issue 117).
+
+    Returns ``(stamp, sample_index, union)``: ``stamp`` is what the
+    payload records (the resolved sample name, ``"union"``, or ``None``
+    for a sites-only file), ``sample_index`` is the selected column
+    (``None`` for union/sites-only), and ``union`` marks the synthetic
+    union-of-all-samples mode. ``requested=None`` defaults to the first
+    sample; an unknown name, a duplicated header name, or any sample
+    request on a sites-only file refuses with an actionable message.
+    """
+    if not sample_names:
+        if requested is not None:
+            raise ConsensusInputError(
+                "This VCF has no sample columns (sites-only), so sample "
+                f"{requested!r} cannot be selected — omit the sample to "
+                "apply the ALT at each site."
+            )
+        return None, None, False
+    if requested is None:
+        return sample_names[0], 0, False
+    if requested == UNION_SAMPLE:
+        return UNION_SAMPLE, None, True
+    matches = [index for index, name in enumerate(sample_names) if name == requested]
+    if not matches:
+        raise ConsensusInputError(
+            f"Unknown sample {requested!r}; available samples: "
+            f"{', '.join(sample_names)} (or 'union' for the synthetic "
+            "union of all samples)."
+        )
+    if len(matches) > 1:
+        raise ConsensusInputError(
+            f"Sample name {requested!r} appears {len(matches)} times in "
+            "the VCF header, so it cannot be selected unambiguously — "
+            "rename the duplicate columns or use 'union'."
+        )
+    return requested, matches[0], False
+
+
+def validate_het_mode(het_mode: str) -> str:
+    """The het rendering mode must be one of ``HET_MODES`` (issue 117)."""
+    if het_mode not in HET_MODES:
+        raise ConsensusInputError(
+            f"Invalid het_mode {het_mode!r}; expected one of: "
+            f"{', '.join(HET_MODES)}."
+        )
+    return het_mode
 
 
 def enforce_contig_bounds(
@@ -415,55 +533,146 @@ def _record_alts(record: VariantRecord) -> tuple[str, ...]:
     return record.alts or (record.alt,)
 
 
+def _genotype_class(indices: list[int | None], selected_index: int) -> str:
+    """``hom_alt`` when every allele is the selected ALT with none
+    missing (``1/1``, haploid ``1``); otherwise a carrier is ``het``
+    (``0/1``, ``./1``, ``1/2`` — REF/missing/other alongside the ALT)."""
+    if indices and all(index == selected_index for index in indices):
+        return "hom_alt"
+    return "het"
+
+
 def _resolve_selected_alt(
     record: VariantRecord,
-) -> tuple[str | None, str | None]:
-    """Resolve which single ALT a record applies, if any (issue 114).
+    *,
+    sample_index: int | None = 0,
+    union: bool = False,
+) -> tuple[str | None, str | None, str | None]:
+    """Resolve which single ALT a record applies, if any (issues 114, 117).
 
-    Returns ``(selected_alt, None)`` to apply, or ``(None, skip_reason)``:
+    Returns ``(selected_alt, None, genotype_class)`` to apply, or
+    ``(None, skip_reason, None)``. ``genotype_class`` is ``het``,
+    ``hom_alt``, or ``sites_only`` (``unknown`` only for records built
+    without per-sample GT strings, which real parsing never produces):
 
-    - ``invalid_genotype`` — any GT token is not ``.``/an integer, or an
-      index points past the last ALT (``0/2`` with one ALT must never
-      apply ALT 1). One corrupt sample skips the whole record.
-    - ``no_alt_genotype`` — no sample carries any ALT.
-    - ``multi_allelic`` — carrying samples select different ALTs, or a
+    - ``invalid_genotype`` — an in-scope GT token is not ``.``/an
+      integer, or an index points past the last ALT (``0/2`` with one
+      ALT must never apply ALT 1). Union mode scopes every sample, so
+      one corrupt sample skips the whole record; a single selected
+      sample is judged on its own GT only.
+    - ``no_alt_genotype`` — the selection carries no ALT (selected
+      sample all-reference/missing/truncated, or no union carrier).
+    - ``multi_allelic`` — the selection carries different ALTs, or a
       sites-only record lists several ALTs with no genotype to resolve
       which one applies.
 
-    A multi-allelic record whose carriers all select the same single ALT
-    (``1/1``, ``0/1``, ``0/2``, phased forms included) resolves to it.
+    A multi-allelic record whose selection picks one ALT (``1/1``,
+    ``0/1``, ``0/2``, phased forms included) resolves to it. In union
+    mode the class is ``hom_alt`` when any carrier is hom-alt, else
+    ``het`` when every carrier is het.
     """
     alts = _record_alts(record)
     is_multi = record.multi_allelic or len(alts) > 1
     if not record.has_gt:
-        # Sites-only: nothing to resolve a multi-allelic record with.
+        # Sites-only (or FORMAT without GT): nothing to resolve a
+        # multi-allelic record with; a lone ALT applies as written.
         if is_multi:
-            return None, "multi_allelic"
-        return alts[0], None
+            return None, "multi_allelic", None
+        return alts[0], None, "sites_only"
     if not record.gt:
-        # Genotype presence known only via the union flag (records built
-        # without per-sample GT strings): a carrier applies a lone ALT,
-        # but cannot resolve which of several ALTs it carries.
+        # Genotype presence known only via the carriage flag (records
+        # built without per-sample GT strings): a carrier applies a
+        # lone ALT, but cannot resolve which of several ALTs it
+        # carries, nor whether it is het or hom-alt.
         if not record.carries_alt:
-            return None, "no_alt_genotype"
+            return None, "no_alt_genotype", None
         if is_multi:
-            return None, "multi_allelic"
-        return alts[0], None
+            return None, "multi_allelic", None
+        return alts[0], None, "unknown"
+    if union:
+        genotypes = list(record.gt)
+    else:
+        index = 0 if sample_index is None else sample_index
+        # A record with fewer sample columns than the header leaves the
+        # selected sample missing for that record.
+        genotypes = [record.gt[index]] if index < len(record.gt) else []
+    parsed: list[list[int | None]] = []
     selected: set[int] = set()
-    for genotype in record.gt:
+    for genotype in genotypes:
         if genotype in ("", "."):
             continue  # missing sample (incl. truncated GT field)
         indices = _gt_allele_indices(genotype)
         if indices is None or any(
-            index is not None and index > len(alts) for index in indices
+            allele is not None and allele > len(alts) for allele in indices
         ):
-            return None, "invalid_genotype"
-        selected.update(index for index in indices if index)
+            return None, "invalid_genotype", None
+        parsed.append(indices)
+        selected.update(allele for allele in indices if allele)
     if not selected:
-        return None, "no_alt_genotype"
+        return None, "no_alt_genotype", None
     if len(selected) > 1:
-        return None, "multi_allelic"
-    return alts[selected.pop() - 1], None
+        return None, "multi_allelic", None
+    selected_index = selected.pop()
+    classes = [
+        _genotype_class(indices, selected_index)
+        for indices in parsed
+        if selected_index in indices
+    ]
+    genotype_class = "hom_alt" if "hom_alt" in classes else "het"
+    return alts[selected_index - 1], None, genotype_class
+
+
+def _render_het(
+    ref: str, alt: str, genotype_class: str, het_mode: str
+) -> tuple[str, str | None, bool]:
+    """The sequence actually spliced in for an applied record (issue 117).
+
+    Returns ``(rendered_alt, het_note, het_indel_iupac_fallback)``.
+    Only het records render differently, and only outside ``alt`` mode:
+    het SNVs become the IUPAC ambiguity code or ``N``; het indels/MNVs
+    apply the ALT under ``iupac`` (flagged, since one ambiguity code
+    cannot spell a span/length change) and become Ns of ALT length
+    under ``mask_n`` (preserving the length change).
+    """
+    if genotype_class != "het" or het_mode == "alt":
+        return alt, None, False
+    is_snv = len(ref) == 1 and len(alt) == 1
+    if het_mode == "iupac":
+        if is_snv:
+            pair = frozenset((ref.upper(), alt.upper()))
+            code = (
+                ref.upper()
+                if ref.upper() == alt.upper()
+                else _IUPAC_CODES.get(pair, "N")
+            )
+            return (
+                code,
+                (
+                    f"het SNV rendered as IUPAC ambiguity code {code} "
+                    f"({ref.upper()}/{alt.upper()})"
+                ),
+                False,
+            )
+        return (
+            alt,
+            (
+                "het indel/MNV: IUPAC ambiguity codes cannot represent a "
+                "span or length change, so the ALT sequence is applied"
+            ),
+            True,
+        )
+    # mask_n
+    rendered = "N" * len(alt)
+    if is_snv:
+        return rendered, "het SNV masked as N", False
+    return (
+        rendered,
+        (
+            "het indel/MNV masked as Ns of ALT length "
+            "(length change preserved)"
+        ),
+        False,
+    )
 
 
 def classify_and_apply(
@@ -474,6 +683,9 @@ def classify_and_apply(
     region_chrom: str,
     *,
     include_filtered: bool = False,
+    sample_index: int | None = 0,
+    union: bool = False,
+    het_mode: str = "alt",
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], int]:
     """Apply the region's records onto ``reference`` deterministically.
 
@@ -487,13 +699,23 @@ def classify_and_apply(
     Alleles must be ACGTN (``invalid_allele`` / ``symbolic_or_unrepresentable``),
     a REF containing N is ``ref_unverifiable``, genotype indices are
     validated (``invalid_genotype``), and a multi-allelic record applies
-    only when its carriers select one ALT (else ``multi_allelic``).
+    only when the selection picks one ALT (else ``multi_allelic``).
     Applied and skipped entries both carry id/qual/filter/gt as parsed; an
     applied entry's ``alt`` is the selected ALT, a skipped entry's ``alt``
-    is the full comma-joined ALT list.
+    is the full comma-joined ALT list. Issue 117: ``sample_index`` is the
+    selected sample column (default 0, the first sample), ``union=True``
+    selects the synthetic union of all samples instead, and ``het_mode``
+    (``alt``/``iupac``/``mask_n``) renders het sites; applied entries
+    stamp ``genotype_class``/``het_mode``/``rendered_alt`` plus a
+    ``het_note`` (and ``het_indel_iupac_fallback``) where relevant.
     """
+    validate_het_mode(het_mode)
+    if not union and sample_index is not None and sample_index < 0:
+        raise ConsensusInputError("sample_index must be >= 0")
     region_contig = normalize_chrom(region_chrom)
-    in_region: list[tuple[VariantRecord, str]] = []
+    # (record, selected ALT, genotype class, rendered ALT, het note,
+    # het-indel IUPAC fallback flag)
+    in_region: list[tuple[VariantRecord, str, str, str, str | None, bool]] = []
     skipped: list[dict[str, Any]] = []
     out_of_region = 0
 
@@ -548,8 +770,10 @@ def classify_and_apply(
         if not include_filtered and not record.passes_filter:
             skip(record, "filter_not_pass")
             continue
-        selected_alt, reason = _resolve_selected_alt(record)
-        if selected_alt is None:
+        selected_alt, reason, genotype_class = _resolve_selected_alt(
+            record, sample_index=sample_index, union=union
+        )
+        if selected_alt is None or genotype_class is None:
             skip(record, reason or "no_alt_genotype")
             continue
         if "N" in record.ref.upper():
@@ -557,7 +781,19 @@ def classify_and_apply(
             # against the reference — safest is to never apply it.
             skip(record, "ref_unverifiable")
             continue
-        in_region.append((record, selected_alt))
+        rendered_alt, het_note, iupac_fallback = _render_het(
+            record.ref, selected_alt, genotype_class, het_mode
+        )
+        in_region.append(
+            (
+                record,
+                selected_alt,
+                genotype_class,
+                rendered_alt,
+                het_note,
+                iupac_fallback,
+            )
+        )
 
     # Rebuild the consensus from slices of the *original* reference plus
     # each applied ALT. Offsets are reference coordinates, so a
@@ -569,7 +805,14 @@ def classify_and_apply(
     cursor = 0  # next unconsumed offset into the reference
     applied: list[dict[str, Any]] = []
     prev_end0: int | None = None
-    for record, selected_alt in in_region:
+    for (
+        record,
+        selected_alt,
+        genotype_class,
+        rendered_alt,
+        het_note,
+        iupac_fallback,
+    ) in in_region:
         record_start0 = record.pos - 1
         offset = record_start0 - region_start0
         record_end0 = record_start0 + len(record.ref)
@@ -581,15 +824,43 @@ def classify_and_apply(
             skip(record, "ref_mismatch")
             continue
         parts.append(reference_upper[cursor:offset])
-        parts.append(selected_alt)
+        parts.append(rendered_alt)
         cursor = offset + len(record.ref)
         prev_end0 = record_end0
-        applied.append(entry(record, alt=selected_alt))
+        applied_entry = {
+            **entry(record, alt=selected_alt),
+            "genotype_class": genotype_class,
+            "het_mode": het_mode,
+            "rendered_alt": rendered_alt,
+        }
+        if het_note is not None:
+            applied_entry["het_note"] = het_note
+        if iupac_fallback:
+            applied_entry["het_indel_iupac_fallback"] = True
+        applied.append(applied_entry)
     parts.append(reference_upper[cursor:])
     # Listed skips in position order, whichever pass produced them
     # (ref_mismatch/overlaps_previous are found in the second pass).
     skipped.sort(key=lambda entry: (entry["pos"], entry["line"]))
     return "".join(parts), applied, skipped, out_of_region
+
+
+def _document_head_text(document: Document) -> str | None:
+    """The head of the document's VCF text (header lives at the top), or
+    ``None`` when the file cannot be read/decompressed."""
+    from app.services.extraction_job import upload_dir
+
+    path = upload_dir() / Path(document.file_url).name
+    try:
+        raw = path.read_bytes()[: 50_000_000]
+    except OSError:
+        return None
+    if raw.startswith(b"\x1f\x8b"):
+        try:
+            raw = gzip.decompress(raw)[: 50_000_000]
+        except (OSError, EOFError):
+            return None
+    return raw[: 1_000_000].decode("utf-8", errors="replace")
 
 
 def header_contig_lengths(document: Document) -> dict[str, int]:
@@ -600,20 +871,39 @@ def header_contig_lengths(document: Document) -> dict[str, int]:
     an empty mapping when the file cannot be read — the run's own read then
     fails honestly.
     """
-    from app.services.extraction_job import upload_dir
+    head = _document_head_text(document)
+    return _declared_contig_lengths(head) if head is not None else {}
 
-    path = upload_dir() / Path(document.file_url).name
-    try:
-        raw = path.read_bytes()[: 50_000_000]
-    except OSError:
-        return {}
-    if raw.startswith(b"\x1f\x8b"):
-        try:
-            raw = gzip.decompress(raw)[: 50_000_000]
-        except (OSError, EOFError):
-            return {}
-    head = raw[: 1_000_000].decode("utf-8", errors="replace")
-    return _declared_contig_lengths(head)
+
+def document_sample_names(document: Document) -> list[str]:
+    """Sample names from the document's ``#CHROM`` header (issue 117).
+
+    ``[]`` means sites-only. Unlike ``header_contig_lengths`` this fails
+    honestly when the file cannot be read: reporting a missing file as
+    sites-only would mislabel the document.
+    """
+    head = _document_head_text(document)
+    if head is None:
+        raise ConsensusInputError(
+            "The document's file is missing from storage — re-upload it "
+            "before running consensus."
+        )
+    return parse_vcf_sample_names(head)
+
+
+def document_header_info(
+    document: Document,
+) -> tuple[dict[str, int], list[str]]:
+    """(declared contig lengths, sample names) from one header read, for
+    request-time validation. Raises when the file cannot be read, so a
+    doomed run is refused with 422 instead of queued to fail."""
+    head = _document_head_text(document)
+    if head is None:
+        raise ConsensusInputError(
+            "The document's file is missing from storage — re-upload it "
+            "before running consensus."
+        )
+    return _declared_contig_lengths(head), parse_vcf_sample_names(head)
 
 
 def _declared_assembly_for(session: Session, document: Document) -> str | None:
@@ -625,6 +915,34 @@ def _declared_assembly_for(session: Session, document: Document) -> str | None:
     return metadata.genome_assembly if metadata else None
 
 
+def _phasing_description(
+    sample_stamp: str | None, union: bool, het_mode: str
+) -> str:
+    """The payload's honest phasing/sample/het summary (issue 117)."""
+    het_phrase = {
+        "alt": "het sites shown as ALT",
+        "iupac": (
+            "het SNVs shown as IUPAC ambiguity codes; "
+            "het indels/MNVs apply the ALT sequence"
+        ),
+        "mask_n": "het sites masked as N (ALT length for indels/MNVs)",
+    }[het_mode]
+    if sample_stamp is None:
+        return (
+            "none (sites-only VCF — no genotypes; ALT applies; "
+            f"het_mode={het_mode} recorded but not applicable)"
+        )
+    if union:
+        return (
+            "none (union of all samples — synthetic, not one genome; "
+            f"one ALT selected across samples applies; {het_phrase})"
+        )
+    return (
+        f"none (single sample {sample_stamp}; {het_phrase}; "
+        "no haplotype phasing)"
+    )
+
+
 def build_consensus_payload(
     session: Session,
     document: Document,
@@ -634,6 +952,8 @@ def build_consensus_payload(
     end: int,
     genome: str | None,
     include_filtered: bool = False,
+    sample: str | None = None,
+    het_mode: str = "alt",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compute the full consensus payload for one region (no run lifecycle).
 
@@ -644,12 +964,18 @@ def build_consensus_payload(
     and belong in the run's ``runtime_info``.
     """
     validate_region(chrom, start, end)
+    validate_het_mode(het_mode)
     declared = _declared_assembly_for(session, document)
     resolved_genome, assembly, assembly_declared = resolve_genome(genome, declared)
 
     text = _read_document_text(document)
     records, header_lengths = parse_vcf_records(text)
     enforce_contig_bounds(chrom, start, end, assembly, header_lengths)
+    # Issue 117: resolve the sample against the header before any
+    # reference fetch, so an unknown/sites-only sample refuses fast.
+    sample_stamp, sample_index, union = resolve_sample_selection(
+        parse_vcf_sample_names(text), sample
+    )
 
     from app.integration.repositories import ucsc
 
@@ -664,6 +990,9 @@ def build_consensus_payload(
         records,
         chrom,
         include_filtered=include_filtered,
+        sample_index=sample_index,
+        union=union,
+        het_mode=het_mode,
     )
 
     from app.services import chemistry
@@ -684,7 +1013,9 @@ def build_consensus_payload(
             "assembly": assembly,
             "assembly_declared": assembly_declared,
             "document_id": str(document.id),
-            "phasing": "none (union GT — one ALT selected across samples applies)",
+            "sample": sample_stamp,
+            "het_mode": het_mode,
+            "phasing": _phasing_description(sample_stamp, union, het_mode),
             "include_filtered": include_filtered,
         },
         # Provenance that is a function of the inputs only — no
@@ -738,6 +1069,8 @@ def execute_consensus(
     end: int,
     genome: str | None,
     include_filtered: bool = False,
+    sample: str | None = None,
+    het_mode: str = "alt",
 ) -> AnalysisRun:
     """Run the computation for one queued consensus run: CAS to running,
     compute, store the artifact content-addressed, CAS to succeeded/failed."""
@@ -754,6 +1087,8 @@ def execute_consensus(
             end=end,
             genome=genome,
             include_filtered=include_filtered,
+            sample=sample,
+            het_mode=het_mode,
         )
         artifact_id = uuid.uuid4()
         _path, digest, file_url, size = artifacts.store_artifact(

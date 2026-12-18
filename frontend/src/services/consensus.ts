@@ -1,9 +1,12 @@
 import type {
   AnalysisArtifactsPublic,
   AnalysisRunPublic,
+  ConsensusSamplesPublic,
   DatasetMetadataPublic,
 } from "@/client"
 import { ConsensusService, DocumentsService, RunsService } from "@/client"
+
+export type HetMode = "alt" | "iupac" | "mask_n"
 
 export type AppliedVariant = {
   chrom: string
@@ -15,6 +18,15 @@ export type AppliedVariant = {
   filter: string
   gt: string[]
   line: number
+  // Issue 117 stamps; absent on artifacts stored before sample/het
+  // selection. rendered_alt is the sequence actually spliced in (an
+  // IUPAC code or Ns for het sites outside alt mode); its length always
+  // equals alt length, so marker offsets are unchanged.
+  genotype_class?: "het" | "hom_alt" | "sites_only" | "unknown"
+  het_mode?: HetMode
+  rendered_alt?: string
+  het_note?: string
+  het_indel_iupac_fallback?: boolean
 }
 
 export type ConsensusChemistry = {
@@ -70,6 +82,10 @@ export type ConsensusArtifact = {
     assembly: string
     assembly_declared: boolean
     document_id: string
+    // Issue 117: resolved sample name, "union", or null for sites-only;
+    // absent on older artifacts.
+    sample?: string | null
+    het_mode?: HetMode
     phasing: string
     include_filtered: boolean
   }
@@ -116,6 +132,8 @@ export const consensusApi = {
       end: number
       genome?: string
       include_filtered?: boolean
+      sample?: string | null
+      het_mode?: HetMode
     },
   ): Promise<AnalysisRunPublic> {
     return ConsensusService.createConsensusRun({
@@ -126,8 +144,17 @@ export const consensusApi = {
         end: body.end,
         genome: body.genome,
         include_filtered: body.include_filtered ?? false,
+        sample: body.sample ?? null,
+        het_mode: body.het_mode ?? "alt",
       },
     })
+  },
+
+  /** VCF header sample names for the sample picker (issue 117). */
+  async getConsensusSamples(
+    documentId: string,
+  ): Promise<ConsensusSamplesPublic> {
+    return ConsensusService.readConsensusSamples({ documentId })
   },
 
   async getRun(runId: string): Promise<AnalysisRunPublic> {

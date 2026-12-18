@@ -133,7 +133,10 @@ function artifactPayload() {
       assembly: "grch38",
       assembly_declared: false,
       document_id: DOCUMENT_ID,
-      phasing: "none (union GT — any ALT applies)",
+      sample: "S1",
+      het_mode: "alt",
+      phasing:
+        "none (single sample S1; het sites shown as ALT; no haplotype phasing)",
       include_filtered: false,
     },
     reference: {
@@ -182,6 +185,9 @@ function artifactPayload() {
       filter: "PASS",
       gt: ["0/1"],
       line: 1,
+      genotype_class: "het",
+      het_mode: "alt",
+      rendered_alt: variant.alt,
     })),
     skipped: [
       {
@@ -285,8 +291,9 @@ const EMPTY_LIST = { data: [], count: 0 }
 
 async function mockDocumentAndConsensus(
   page: Page,
-  options: { runStatuses: string[] },
+  options: { runStatuses: string[]; samples?: string[] },
 ) {
+  const sampleNames = options.samples ?? ["S1", "S2"]
   let runCalls = 0
   let consensusPosts = 0
   let lastConsensusBody: Record<string, unknown> | null = null
@@ -295,6 +302,18 @@ async function mockDocumentAndConsensus(
     const path = url.pathname
     const _method = request.method()
 
+    if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus/samples`)) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          document_id: DOCUMENT_ID,
+          samples: sampleNames,
+          sites_only: sampleNames.length === 0,
+          default_sample: sampleNames[0] ?? null,
+        }),
+      })
+    }
     if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus`)) {
       consensusPosts += 1
       lastConsensusBody = request.postDataJSON() as Record<string, unknown>
@@ -443,6 +462,28 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
     page.getByText("Include variants that failed FILTER (not PASS)"),
   ).toBeVisible()
 
+  // Issue 117: sample picker defaults to the first header sample, het
+  // mode defaults to showing ALT, and the copy says whose genome this is
+  const sampleSelect = page.getByTestId("consensus-sample")
+  await expect(sampleSelect).toContainText("S1")
+  await expect(page.getByTestId("consensus-het-mode")).toContainText(
+    "Het sites: show ALT",
+  )
+  await expect(page.getByTestId("consensus-sample-summary")).toContainText(
+    "Consensus for sample S1; het sites shown as ALT",
+  )
+  await sampleSelect.click()
+  await expect(
+    page.getByRole("option", { name: "Union of all samples (synthetic)" }),
+  ).toBeVisible()
+  await page.getByRole("option", { name: "S2", exact: true }).click()
+  await expect(sampleSelect).toContainText("S2")
+  await page.getByTestId("consensus-het-mode").click()
+  await page.getByRole("option", { name: "Het sites: IUPAC ambiguity" }).click()
+  await expect(page.getByTestId("consensus-sample-summary")).toContainText(
+    "Consensus for sample S2; het SNVs shown as IUPAC ambiguity codes",
+  )
+
   // queue the run; the panel polls queued → running → succeeded
   await page.getByTestId("consensus-chrom").fill("chr1")
   await page.getByTestId("consensus-start").fill(String(REGION_START))
@@ -454,6 +495,8 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
     { timeout: 15_000 },
   )
   expect(mock.lastConsensusBody()?.include_filtered).toBe(false)
+  expect(mock.lastConsensusBody()?.sample).toBe("S2")
+  expect(mock.lastConsensusBody()?.het_mode).toBe("iupac")
 
   // the track renders page 1: ruler rows, coloured bases, markers
   const track = page.getByTestId("consensus-track")
@@ -500,6 +543,9 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   )
   await expect(page.getByTestId("consensus-counts-badge")).toContainText(
     "2 applied · 60 skipped in region · 1 outside region",
+  )
+  await expect(page.getByTestId("consensus-sample-badge")).toContainText(
+    "sample S1 · het alt",
   )
   await expect(skipPanel).toContainText("filter_not_pass")
   // Issue 114: allele/genotype validation reasons are explained, with GT
@@ -579,10 +625,14 @@ test("consensus: failed run surfaces the failure reason", async ({ page }) => {
   await page.waitForURL("/")
 
   await page.goto(`/documents/${DOCUMENT_ID}`)
+  await expect(page.getByTestId("consensus-sample")).toContainText("S1")
   await page.getByTestId("consensus-include-filtered").click()
   await expect(page.getByTestId("consensus-include-filtered")).toBeChecked()
   await page.getByTestId("consensus-run-button").click()
   expect(mock.lastConsensusBody()?.include_filtered).toBe(true)
+  // Defaults stamp the first sample and ALT het rendering.
+  expect(mock.lastConsensusBody()?.sample).toBe("S1")
+  expect(mock.lastConsensusBody()?.het_mode).toBe("alt")
   await expect(page.getByTestId("consensus-run-status")).toContainText(
     "failed",
     { timeout: 15_000 },
@@ -618,4 +668,36 @@ test("consensus marker offsets shift after indels, reference offsets do not", ()
   expect(consensusMarkerOffsets([...applied].reverse(), regionStart)).toEqual([
     9, 23, 31,
   ])
+})
+
+// Issue 117: a sites-only VCF has no sample to pick — the panel says so,
+// het mode is labelled inapplicable, and the request sends sample null.
+test("consensus: sites-only VCF sends no sample", async ({ page }) => {
+  const email = `consensus-sites-${Date.now()}@example.com`
+  await apiRegister(email)
+  const mock = await mockDocumentAndConsensus(page, {
+    runStatuses: ["queued", "succeeded", "succeeded"],
+    samples: [],
+  })
+
+  await page.goto("/login")
+  await page.getByTestId("email-input").fill(email)
+  await page.getByTestId("password-input").fill(password)
+  await page.getByRole("button", { name: "Log In" }).click()
+  await page.waitForURL("/")
+
+  await page.goto(`/documents/${DOCUMENT_ID}`)
+  await expect(page.getByTestId("consensus-sites-only")).toContainText(
+    "Sites-only VCF — no sample columns",
+  )
+  await expect(page.getByTestId("consensus-sample-summary")).toContainText(
+    "Sites-only VCF (no sample columns): the ALT applies at each site; het mode does not apply",
+  )
+  await page.getByTestId("consensus-run-button").click()
+  await expect(page.getByTestId("consensus-run-status")).toContainText(
+    "succeeded",
+    { timeout: 15_000 },
+  )
+  expect(mock.lastConsensusBody()?.sample).toBeNull()
+  expect(mock.lastConsensusBody()?.het_mode).toBe("alt")
 })

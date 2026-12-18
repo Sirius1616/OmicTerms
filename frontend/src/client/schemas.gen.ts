@@ -591,6 +591,24 @@ export const ConsensusRequestSchema = {
             type: 'boolean',
             title: 'Include Filtered',
             default: false
+        },
+        sample: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 255
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Sample'
+        },
+        het_mode: {
+            type: 'string',
+            enum: ['alt', 'iupac', 'mask_n'],
+            title: 'Het Mode',
+            default: 'alt'
         }
     },
     type: 'object',
@@ -598,6 +616,42 @@ export const ConsensusRequestSchema = {
     title: 'ConsensusRequest',
     description: `One region to reconstruct. \`\`start\`\`/\`\`end\`\` are 1-based inclusive;
 \`\`genome\`\` is optional when the document declares its assembly.`
+} as const;
+
+export const ConsensusSamplesPublicSchema = {
+    properties: {
+        document_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Document Id'
+        },
+        samples: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Samples'
+        },
+        sites_only: {
+            type: 'boolean',
+            title: 'Sites Only'
+        },
+        default_sample: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Default Sample'
+        }
+    },
+    type: 'object',
+    required: ['document_id', 'samples', 'sites_only', 'default_sample'],
+    title: 'ConsensusSamplesPublic',
+    description: 'VCF header sample names for the consensus sample picker.'
 } as const;
 
 export const CoordinateSystemSchema = {

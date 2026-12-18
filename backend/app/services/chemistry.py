@@ -12,6 +12,11 @@ Cheap, deterministic, citable — never a thermodynamic prediction claim:
   ``TM_MAX_LENGTH_BP`` (100 bp); longer sequences get ``None`` with a note
   rather than a meaningless kb-scale number (issue 116).
 - **GC%**: (G+C) / callable bases, excluding non-ACGT characters.
+  IUPAC ambiguity codes from het rendering (issue 117, e.g. ``R`` for
+  A/G) are non-ACGT here: excluded from the GC% denominator, counted in
+  ``n_non_acgt_bases``, Tm-undefined, and never counted as C or G in the
+  CpG statistics (whose denominators keep the full length, so ambiguity
+  can only dilute an island signal, never manufacture one).
 - **CpG O/E**: Gardiner-Garden & Frommer 1987 (J Mol Biol 196:261-282):
   ``O/E = n_CpG / (n_C · n_G / n)`` over overlapping CG dinucleotides.
 - **CpG island flag**: the paper's window rule, applied as a real

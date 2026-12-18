@@ -663,3 +663,255 @@ def test_consensus_out_of_region_records_counted_not_listed(
     assert counts["skipped"] == (
         counts["skipped_in_region"] + counts["out_of_region"]
     )
+
+
+# --- Issue 117: sample picker and het handling modes ---
+
+
+def _vcf_two_samples() -> bytes:
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=1000>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2",
+        "chr1\t2\t.\tC\tG\t.\tPASS\t.\tGT\t0/0\t0/1",  # S2 only, het
+        "chr1\t5\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/0",  # S1 only, het A/G
+        "chr1\t9\t.\tA\tT\t.\tPASS\t.\tGT\t1/1\t0/0",  # S1 hom-alt
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def test_consensus_samples_endpoint_lists_header_samples(
+    upload_env, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf_two_samples())
+
+    response = client.get(
+        f"/api/v1/documents/{document['id']}/consensus/samples", headers=owner
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["document_id"] == document["id"]
+    assert body["samples"] == ["S1", "S2"]
+    assert body["sites_only"] is False
+    assert body["default_sample"] == "S1"
+
+    # Ownership matches the consensus run endpoint: 404 cross-user.
+    intruder_email = _email("intruder")
+    from tests.utils.user import create_user, login_headers
+
+    create_user(session, intruder_email)
+    intruder = login_headers(client, intruder_email)
+    assert (
+        client.get(
+            f"/api/v1/documents/{document['id']}/consensus/samples",
+            headers=intruder,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/documents/{document['id']}/consensus/samples"
+        ).status_code
+        in (401, 403)
+    )
+
+
+def test_consensus_defaults_to_first_sample_and_stamps_params(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf_two_samples())
+    run = _queue_consensus(
+        client, owner, document["id"], {"chrom": "chr1", "start": 1, "end": 30}
+    )
+    assert run["status"] == "succeeded"
+    assert run["parameters"]["sample"] == "S1"
+    assert run["parameters"]["het_mode"] == "alt"
+
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["sample"] == "S1"
+    assert payload["params"]["het_mode"] == "alt"
+    assert "single sample S1" in payload["params"]["phasing"]
+    assert "het sites shown as ALT" in payload["params"]["phasing"]
+    # S2-only variant at pos2 not applied; S1 het pos5 and hom pos9 are.
+    sequence = payload["consensus_sequence"]
+    assert sequence[1] == "C"
+    assert sequence[4] == "G"
+    assert sequence[8] == "T"
+    assert [entry["pos"] for entry in payload["applied"]] == [5, 9]
+    assert payload["applied"][0]["genotype_class"] == "het"
+    assert payload["applied"][1]["genotype_class"] == "hom_alt"
+    assert [(e["pos"], e["reason"]) for e in payload["skipped"]] == [
+        (2, "no_alt_genotype")
+    ]
+
+
+def test_consensus_selected_sample_and_het_modes_end_to_end(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf_two_samples())
+
+    # S2 carries only the pos2 het C>G.
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30, "sample": "S2"},
+    )
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["sample"] == "S2"
+    assert payload["consensus_sequence"][1] == "G"
+    assert payload["consensus_sequence"][4] == "A"  # S1 het not applied
+    assert [entry["pos"] for entry in payload["applied"]] == [2]
+
+    # S1 with IUPAC: het A/G at pos5 renders R; hom pos9 stays T.
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {
+            "chrom": "chr1",
+            "start": 1,
+            "end": 30,
+            "sample": "S1",
+            "het_mode": "iupac",
+        },
+    )
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["sample"] == "S1"
+    assert payload["params"]["het_mode"] == "iupac"
+    assert "IUPAC" in payload["params"]["phasing"]
+    assert payload["consensus_sequence"][4] == "R"
+    assert payload["consensus_sequence"][8] == "T"
+    het_entry = payload["applied"][0]
+    assert het_entry["genotype_class"] == "het"
+    assert het_entry["rendered_alt"] == "R"
+    assert "IUPAC" in het_entry["het_note"]
+    # Chemistry counts the ambiguity code as non-ACGT, never crashes.
+    assert payload["chemistry"]["n_non_acgt_bases"] == 1
+    assert payload["chemistry"]["tm_celsius"] is None
+
+    # S1 masked: het pos5 becomes N, hom pos9 unaffected.
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30, "het_mode": "mask_n"},
+    )
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["sample"] == "S1"  # default first sample
+    assert payload["params"]["het_mode"] == "mask_n"
+    assert payload["consensus_sequence"][4] == "N"
+    assert payload["consensus_sequence"][8] == "T"
+
+
+def test_consensus_union_is_explicit_and_labelled(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf_two_samples())
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {
+            "chrom": "chr1",
+            "start": 1,
+            "end": 30,
+            "sample": "union",
+            "het_mode": "iupac",
+        },
+    )
+    assert run["parameters"]["sample"] == "union"
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["sample"] == "union"
+    assert payload["params"]["het_mode"] == "iupac"
+    assert "union of all samples" in payload["params"]["phasing"]
+    assert "synthetic" in payload["params"]["phasing"]
+    sequence = payload["consensus_sequence"]
+    assert sequence[1] == "S"  # het C/G
+    assert sequence[4] == "R"  # het A/G
+    assert sequence[8] == "T"  # hom carrier wins over het rendering
+    assert [entry["pos"] for entry in payload["applied"]] == [2, 5, 9]
+
+
+def test_consensus_unknown_sample_and_bad_het_mode_are_422(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf_two_samples())
+    url = f"/api/v1/documents/{document['id']}/consensus"
+
+    unknown = client.post(
+        url,
+        json={"chrom": "chr1", "start": 1, "end": 30, "sample": "S3"},
+        headers=owner,
+    )
+    assert unknown.status_code == 422, unknown.text
+    assert "Unknown sample 'S3'" in unknown.json()["detail"]
+    assert "S1, S2" in unknown.json()["detail"]
+
+    bad_mode = client.post(
+        url,
+        json={"chrom": "chr1", "start": 1, "end": 30, "het_mode": "phased"},
+        headers=owner,
+    )
+    assert bad_mode.status_code == 422, bad_mode.text
+
+
+def _vcf_sites_only() -> bytes:
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=1000>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+        "chr1\t2\t.\tC\tG\t.\tPASS\t.",
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def test_consensus_sites_only_preserved_and_sample_request_refused(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf_sites_only())
+
+    response = client.get(
+        f"/api/v1/documents/{document['id']}/consensus/samples", headers=owner
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["samples"] == []
+    assert response.json()["sites_only"] is True
+    assert response.json()["default_sample"] is None
+
+    # No sample requested: ALT applies; het_mode stamped but inapplicable.
+    run = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30, "het_mode": "iupac"},
+    )
+    assert run["status"] == "succeeded"
+    payload = _consensus_payload(client, owner, run)
+    assert payload["params"]["sample"] is None
+    assert payload["params"]["het_mode"] == "iupac"
+    assert "sites-only" in payload["params"]["phasing"]
+    assert payload["consensus_sequence"][1] == "G"
+    assert payload["applied"][0]["genotype_class"] == "sites_only"
+
+    url = f"/api/v1/documents/{document['id']}/consensus"
+    for requested in ("S1", "union"):
+        refused = client.post(
+            url,
+            json={"chrom": "chr1", "start": 1, "end": 30, "sample": requested},
+            headers=owner,
+        )
+        assert refused.status_code == 422, refused.text
+        assert "sites-only" in refused.json()["detail"]

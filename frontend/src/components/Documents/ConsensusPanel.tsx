@@ -27,7 +27,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { type ConsensusArtifact, consensusApi } from "@/services/consensus"
+import {
+  type ConsensusArtifact,
+  consensusApi,
+  type HetMode,
+} from "@/services/consensus"
 import type { DocumentPublic } from "@/types/documents"
 
 const REASON_EXPLANATIONS: Record<string, string> = {
@@ -47,7 +51,8 @@ const REASON_EXPLANATIONS: Record<string, string> = {
     "Record overlaps the region edge but extends past it, so it cannot be applied whole.",
   overlaps_previous:
     "Overlaps an already applied variant — kept the first, deterministic.",
-  no_alt_genotype: "No sample carries an ALT allele (all reference/missing).",
+  no_alt_genotype:
+    "The selected sample carries no ALT allele here (all reference/missing); in union mode, no sample carries one.",
   filter_not_pass:
     "FILTER is not PASS — the variant failed quality filters and was not applied.",
 }
@@ -76,6 +81,22 @@ function runCountsOf(run: {
   return null
 }
 
+const HET_MODE_LABELS: Record<HetMode, string> = {
+  alt: "Het sites: show ALT",
+  iupac: "Het sites: IUPAC ambiguity",
+  mask_n: "Het sites: mask as N",
+}
+
+function hetPhrase(hetMode: HetMode): string {
+  if (hetMode === "iupac") {
+    return "het SNVs shown as IUPAC ambiguity codes, het indels/MNVs apply the ALT sequence"
+  }
+  if (hetMode === "mask_n") {
+    return "het sites masked as N"
+  }
+  return "het sites shown as ALT"
+}
+
 const STATUS_VARIANTS: Record<
   string,
   "default" | "destructive" | "secondary" | "outline"
@@ -97,6 +118,10 @@ export default function ConsensusPanel({
   const [end, setEnd] = useState("1000")
   const [genome, setGenome] = useState<"auto" | "hg38" | "hg19">("auto")
   const [includeFiltered, setIncludeFiltered] = useState(false)
+  // Issue 117: null means "not chosen yet" — the effective selection is
+  // the first header sample; "union" is the synthetic union option.
+  const [selectedSample, setSelectedSample] = useState<string | null>(null)
+  const [hetMode, setHetMode] = useState<HetMode>("alt")
   const [formError, setFormError] = useState<string | null>(null)
   const [runId, setRunId] = useState<string | null>(null)
 
@@ -106,6 +131,18 @@ export default function ConsensusPanel({
   })
 
   const declaredAssembly = metadata.data?.genome_assembly ?? null
+
+  const samplesQuery = useQuery({
+    queryKey: ["consensus-samples", document.id],
+    queryFn: () => consensusApi.getConsensusSamples(document.id),
+  })
+  const sampleNames = samplesQuery.data?.samples ?? []
+  const sitesOnly = samplesQuery.data?.sites_only ?? false
+  const effectiveSample =
+    selectedSample === "union" ||
+    (selectedSample !== null && sampleNames.includes(selectedSample))
+      ? selectedSample
+      : (sampleNames[0] ?? null)
 
   const run = useQuery({
     queryKey: ["consensus-run", runId],
@@ -145,6 +182,11 @@ export default function ConsensusPanel({
         end: endPos,
         genome: genome === "auto" ? undefined : genome,
         include_filtered: includeFiltered,
+        // Sites-only files must not send a sample; while the sample
+        // list is still loading, null lets the backend default to the
+        // first header sample.
+        sample: sitesOnly ? null : effectiveSample,
+        het_mode: hetMode,
       })
     },
     onSuccess: (queued) => {
@@ -161,6 +203,14 @@ export default function ConsensusPanel({
 
   const currentRun = run.data
   const artifact = runArtifacts.data ?? null
+
+  const sampleSummary = sitesOnly
+    ? "Sites-only VCF (no sample columns): the ALT applies at each site; het mode does not apply. Research annotation only — not for clinical use."
+    : effectiveSample === "union"
+      ? `Consensus for the union of all samples (synthetic — not one genome); ${hetPhrase(hetMode)}. Research annotation only — not for clinical use.`
+      : effectiveSample
+        ? `Consensus for sample ${effectiveSample}; ${hetPhrase(hetMode)}. Research annotation only — not for clinical use.`
+        : `Consensus defaults to the first sample in the VCF; ${hetPhrase(hetMode)}. Research annotation only — not for clinical use.`
 
   return (
     <div className="flex flex-col gap-6" data-testid="consensus-panel">
@@ -234,6 +284,69 @@ export default function ConsensusPanel({
                 </SelectContent>
               </Select>
             </div>
+            <div className="flex flex-col gap-2">
+              <Label>Sample</Label>
+              {sitesOnly ? (
+                <p
+                  className="text-sm text-muted-foreground"
+                  data-testid="consensus-sites-only"
+                >
+                  Sites-only VCF — no sample columns
+                </p>
+              ) : (
+                <Select
+                  value={effectiveSample ?? undefined}
+                  onValueChange={setSelectedSample}
+                  disabled={samplesQuery.isPending || samplesQuery.isError}
+                >
+                  <SelectTrigger
+                    aria-label="Sample"
+                    data-testid="consensus-sample"
+                  >
+                    <SelectValue
+                      placeholder={
+                        samplesQuery.isError
+                          ? "Samples unavailable (defaults to first)"
+                          : "Loading samples…"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sampleNames
+                      .filter((name) => name !== "union")
+                      .map((name) => (
+                        <SelectItem key={name} value={name}>
+                          {name}
+                        </SelectItem>
+                      ))}
+                    <SelectItem value="union">
+                      Union of all samples (synthetic)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label>Heterozygous sites</Label>
+              <Select
+                value={hetMode}
+                onValueChange={(value) => setHetMode(value as HetMode)}
+              >
+                <SelectTrigger
+                  aria-label="Heterozygous sites"
+                  data-testid="consensus-het-mode"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(HET_MODE_LABELS) as HetMode[]).map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {HET_MODE_LABELS[mode]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="flex items-center gap-2">
               <Checkbox
                 id="consensus-include-filtered"
@@ -261,6 +374,12 @@ export default function ConsensusPanel({
               </Button>
             </div>
           </div>
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="consensus-sample-summary"
+          >
+            {sampleSummary}
+          </p>
           {formError ? (
             <p
               className="text-sm text-destructive"

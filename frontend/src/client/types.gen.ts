@@ -141,6 +141,18 @@ export type ConsensusRequest = {
     end: number;
     genome?: (string | null);
     include_filtered?: boolean;
+    sample?: (string | null);
+    het_mode?: 'alt' | 'iupac' | 'mask_n';
+};
+
+/**
+ * VCF header sample names for the consensus sample picker.
+ */
+export type ConsensusSamplesPublic = {
+    document_id: string;
+    samples: Array<string>;
+    sites_only: boolean;
+    default_sample: (string | null);
 };
 
 export type CoordinateSystem = '0-based' | '1-based' | 'unknown';
@@ -799,6 +811,12 @@ export type ConsensusCreateConsensusRunData = {
 };
 
 export type ConsensusCreateConsensusRunResponse = (AnalysisRunPublic);
+
+export type ConsensusReadConsensusSamplesData = {
+    documentId: string;
+};
+
+export type ConsensusReadConsensusSamplesResponse = (ConsensusSamplesPublic);
 
 export type DocumentsCreateDocumentData = {
     formData: Body_documents_create_document;

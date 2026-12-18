@@ -171,7 +171,8 @@ TOOLS: list[dict[str, object]] = [
         "notes": (
             "Reconstructs a reference region's consensus by applying a "
             "variants document onto the UCSC getData/sequence reference "
-            "(union GT, machine-readable skip reasons)."
+            "(per-sample or labelled union GT, het ALT/IUPAC/N modes, "
+            "machine-readable skip reasons)."
         ),
     },
     {

@@ -3,10 +3,13 @@
 ``POST /documents/{document_id}/consensus`` queues a background consensus
 run on a variants document (mirrors the analysis-run pattern: in-process
 executor, `AnalysisRun` lifecycle, content-addressed artifact). Request-time
-validation fails fast with 422 for region/format/assembly problems that are
-known before the run starts.
+validation fails fast with 422 for region/format/assembly/sample problems
+that are known before the run starts. ``GET
+/documents/{document_id}/consensus/samples`` lists the VCF header sample
+names for the sample picker (issue 117).
 """
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -34,13 +37,30 @@ class ConsensusRequest(BaseModel):
     """One region to reconstruct. ``start``/``end`` are 1-based inclusive;
     ``genome`` is optional when the document declares its assembly.
     ``include_filtered`` opts in to applying non-PASS records (FILTER
-    neither "PASS" nor "."); default off, stamped in the run params."""
+    neither "PASS" nor "."); default off, stamped in the run params.
+    ``sample`` selects whose genome to reconstruct (issue 117): omitted
+    means the first sample in the VCF header, a name selects that sample,
+    and ``"union"`` is the labelled synthetic union of all samples; any
+    sample request on a sites-only VCF is refused. ``het_mode`` renders
+    het sites as the ALT (default), an IUPAC ambiguity code, or masked
+    as N. Both are stamped in the run params and artifact payload."""
 
     chrom: str = Field(max_length=16)
     start: int = Field(ge=1)
     end: int = Field(ge=1)
     genome: str | None = Field(default=None, max_length=8)
     include_filtered: bool = False
+    sample: str | None = Field(default=None, max_length=255)
+    het_mode: Literal["alt", "iupac", "mask_n"] = "alt"
+
+
+class ConsensusSamplesPublic(BaseModel):
+    """VCF header sample names for the consensus sample picker."""
+
+    document_id: UUID
+    samples: list[str]
+    sites_only: bool
+    default_sample: str | None
 
 
 def _declared_assembly(session: Session, document: Document) -> str | None:
@@ -52,24 +72,33 @@ def _declared_assembly(session: Session, document: Document) -> str | None:
 
 def _validate_request(
     session: Session, document: Document, request_in: ConsensusRequest
-) -> tuple[str, int, int, str | None]:
-    """Request-time validation: fail fast with 422, never queue a doomed run."""
+) -> tuple[str, int, int, str | None, str | None]:
+    """Request-time validation: fail fast with 422, never queue a doomed run.
+
+    Returns (chrom, start, end, genome, resolved_sample_stamp): the stamp
+    is the sample the payload will record (first sample by default, the
+    requested name, ``"union"``, or ``None`` for sites-only)."""
     chrom = request_in.chrom.strip()
     try:
         consensus.validate_region(chrom, request_in.start, request_in.end)
+        consensus.validate_het_mode(request_in.het_mode)
         genome, assembly, _declared_flag = consensus.resolve_genome(
             request_in.genome, _declared_assembly(session, document)
         )
+        header_lengths, sample_names = consensus.document_header_info(document)
         consensus.enforce_contig_bounds(
             chrom,
             request_in.start,
             request_in.end,
             assembly,
-            consensus.header_contig_lengths(document),
+            header_lengths,
+        )
+        sample_stamp, _index, _union = consensus.resolve_sample_selection(
+            sample_names, request_in.sample
         )
     except consensus.ConsensusInputError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    return chrom, request_in.start, request_in.end, genome
+    return chrom, request_in.start, request_in.end, genome, sample_stamp
 
 
 def _document_project(session: Session, document: Document) -> Project | None:
@@ -92,6 +121,8 @@ def _execute_queued_consensus(
     end: int,
     genome: str | None,
     include_filtered: bool = False,
+    sample: str | None = None,
+    het_mode: str = "alt",
 ) -> None:
     """Background execution with a fresh session (runs after the request
     commits). Mirrors the analysis-run executor."""
@@ -111,6 +142,8 @@ def _execute_queued_consensus(
             end=end,
             genome=genome,
             include_filtered=include_filtered,
+            sample=sample,
+            het_mode=het_mode,
         )
 
 
@@ -136,7 +169,9 @@ def create_consensus_run(
             detail="Consensus runs on variant documents only",
         )
 
-    chrom, start, end, genome = _validate_request(session, document, request_in)
+    chrom, start, end, genome, sample_stamp = _validate_request(
+        session, document, request_in
+    )
 
     project = _document_project(session, document)
     if project is None:
@@ -154,6 +189,8 @@ def create_consensus_run(
             "end": end,
             "genome": genome,
             "include_filtered": request_in.include_filtered,
+            "sample": sample_stamp,
+            "het_mode": request_in.het_mode,
             "document_id": str(document.id),
         },
         config_hash=None,
@@ -175,5 +212,41 @@ def create_consensus_run(
         end,
         genome,
         request_in.include_filtered,
+        sample_stamp,
+        request_in.het_mode,
     )
     return AnalysisRunPublic.model_validate(run)
+
+
+@router.get(
+    "/documents/{document_id}/consensus/samples",
+    response_model=ConsensusSamplesPublic,
+)
+def read_consensus_samples(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+) -> ConsensusSamplesPublic:
+    """List the VCF header sample names for the sample picker (issue 117).
+
+    Same ownership rule as the consensus run endpoint: another user's
+    document is indistinguishable from a missing one (404). A sites-only
+    VCF returns an empty list with ``sites_only`` true."""
+    document = session.get(Document, document_id)
+    if not document or not crud.get_doc_owned_by(session, current_user.id, document):
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document.data_type != DataType.variants:
+        raise HTTPException(
+            status_code=422,
+            detail="Consensus runs on variant documents only",
+        )
+    try:
+        samples = consensus.document_sample_names(document)
+    except consensus.ConsensusInputError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return ConsensusSamplesPublic(
+        document_id=document.id,
+        samples=samples,
+        sites_only=not samples,
+        default_sample=samples[0] if samples else None,
+    )
