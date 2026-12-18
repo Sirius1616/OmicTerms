@@ -457,6 +457,12 @@ def execute_geo_import(
                 payload={"import_id": str(imp.id), "error": f"HTTP error: {exc}"[:500]},
             )
         raise GeoImportError(f"HTTP error: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - recorded on the job below
+        # Any other failure (disk, DB, provenance) must still reach an
+        # honest terminal state instead of leaving the job running.
+        session.rollback()
+        jobsvc.fail_job(session, job.id, f"Import failed: {exc}"[:2000])
+        raise GeoImportError(f"Import failed: {exc}") from exc
 
 
 def import_geo_series(

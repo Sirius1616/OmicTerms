@@ -216,3 +216,40 @@ def test_get_import_owned_is_tenant_scoped(session):
     )
     assert svc.get_import_owned(session, imp.id, owner_id) is not None
     assert svc.get_import_owned(session, imp.id, other_id) is None
+
+
+def test_stale_running_import_recovers_to_failed(session):
+    """Issue 108: an import orphaned in running must not spin forever."""
+    from datetime import UTC, datetime, timedelta
+
+    owner_id = _owner_id(session)
+    imp = svc.create_import(
+        session, owner_id=owner_id, repo=ExternalRepoType.geo, accession="GSE100011"
+    )
+    job = session.exec(select(ImportJob).where(ImportJob.import_id == imp.id)).one()
+    svc.claim_job(session, job.id)
+    session.refresh(job)
+    job.started_at = datetime.now(UTC) - timedelta(hours=2)
+    session.add(job)
+    session.commit()
+
+    assert svc.recover_stale_import_jobs(session) == 1
+    session.refresh(job)
+    session.refresh(imp)
+    assert job.status == ImportJobStatus.failed
+    assert "interrupted" in (job.last_error or "")
+    assert imp.status == RepositoryImportStatus.failed
+    # Idempotent: a second sweep transitions nothing.
+    assert svc.recover_stale_import_jobs(session) == 0
+
+
+def test_fresh_running_import_is_not_recovered(session):
+    owner_id = _owner_id(session)
+    imp = svc.create_import(
+        session, owner_id=owner_id, repo=ExternalRepoType.geo, accession="GSE5"
+    )
+    job = session.exec(select(ImportJob).where(ImportJob.import_id == imp.id)).one()
+    svc.claim_job(session, job.id)
+    assert svc.recover_stale_import_jobs(session) == 0
+    session.refresh(job)
+    assert job.status == ImportJobStatus.running

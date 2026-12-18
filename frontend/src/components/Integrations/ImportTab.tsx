@@ -193,7 +193,10 @@ export default function ImportTab() {
                 aria-invalid={accessionInvalid}
               />
               {accessionInvalid ? (
-                <p className="text-xs text-destructive">
+                <p
+                  className="text-xs text-destructive"
+                  data-testid="import-form-error"
+                >
                   GEO accessions look like GSE100001 (GSE + digits)
                 </p>
               ) : null}
