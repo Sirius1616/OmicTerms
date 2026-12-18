@@ -30,6 +30,9 @@ from app.models import (
     Project,
     ProvenanceActorType,
     Sample,
+    ValidationIssue,
+    ValidationRun,
+    ValidationSeverity,
 )
 from app.services import evidence, provenance
 from app.services.extraction_job import enqueue_extraction_job, run_extraction_job
@@ -40,7 +43,51 @@ upload_router = APIRouter(prefix="/uploads", tags=["uploads"])
 Filters = Annotated[Filter, Query()]
 
 
-def _to_public(doc: Document, names: tuple[str, str, str] | None) -> DocumentPublic:
+def _validation_counts_map(
+    session: SessionDep, documents: Sequence[Document]
+) -> dict[uuid.UUID, tuple[int, int]]:
+    """Latest-run (errors, warnings) per document, batched (audit #102)."""
+    if not documents:
+        return {}
+    doc_ids = [doc.id for doc in documents]
+    runs = session.exec(
+        select(ValidationRun)
+        .where(col(ValidationRun.document_id).in_(doc_ids))
+        .order_by(col(ValidationRun.started_at).desc())
+    ).all()
+    latest: dict[uuid.UUID, uuid.UUID] = {}
+    for run in runs:
+        if run.document_id is not None and run.document_id not in latest:
+            latest[run.document_id] = run.id
+    if not latest:
+        return {}
+    issues = session.exec(
+        select(ValidationIssue).where(
+            col(ValidationIssue.run_id).in_(list(latest.values()))
+        )
+    ).all()
+    run_to_doc = {run_id: doc_id for doc_id, run_id in latest.items()}
+    counts: dict[uuid.UUID, tuple[int, int]] = {
+        doc_id: (0, 0) for doc_id in latest
+    }
+    for issue in issues:
+        doc_id = run_to_doc.get(issue.run_id)
+        if doc_id is None:
+            continue
+        errors, warnings = counts[doc_id]
+        if issue.severity == ValidationSeverity.error:
+            errors += 1
+        elif issue.severity == ValidationSeverity.warning:
+            warnings += 1
+        counts[doc_id] = (errors, warnings)
+    return counts
+
+
+def _to_public(
+    doc: Document,
+    names: tuple[str, str, str] | None,
+    validation_counts: tuple[int, int] | None = None,
+) -> DocumentPublic:
     project_name, experiment_name, sample_name = names if names else (None, None, None)
     return DocumentPublic(
         id=doc.id,
@@ -55,6 +102,10 @@ def _to_public(doc: Document, names: tuple[str, str, str] | None) -> DocumentPub
         sample_name=sample_name,
         sha256=doc.sha256,
         size_bytes=doc.size_bytes,
+        validation_error_count=validation_counts[0] if validation_counts else None,
+        validation_warning_count=(
+            validation_counts[1] if validation_counts else None
+        ),
     )
 
 
@@ -196,7 +247,11 @@ async def create_document(
     job = enqueue_extraction_job(session, document.id)
     background_tasks.add_task(run_extraction_job, job.id)
 
-    return _to_public(document, _doc_names(session, document.sample_id))
+    return _to_public(
+        document,
+        _doc_names(session, document.sample_id),
+        _validation_counts_map(session, [document]).get(document.id),
+    )
 
 
 @router.get("/", response_model=DocumentsPublic)
@@ -227,7 +282,11 @@ def read_documents(
     )
     documents = session.exec(statement).all()
     names_map = _doc_names_map(session, documents)
-    docs = [_to_public(doc, names_map.get(doc.sample_id)) for doc in documents]
+    counts_map = _validation_counts_map(session, documents)
+    docs = [
+        _to_public(doc, names_map.get(doc.sample_id), counts_map.get(doc.id))
+        for doc in documents
+    ]
     return DocumentsPublic(data=docs, count=count)
 
 
@@ -322,7 +381,11 @@ def change_filename(
             actor_id=current_user.id,
             payload={"before": before_name, "after": document.filename},
         )
-    return _to_public(document, _doc_names(session, document.sample_id))
+    return _to_public(
+        document,
+        _doc_names(session, document.sample_id),
+        _validation_counts_map(session, [document]).get(document.id),
+    )
 
 
 @router.get("/{id}", response_model=DocumentPublic)
@@ -334,7 +397,11 @@ def read_doc(
         raise HTTPException(status_code=404, detail="document not found")
     if not crud.get_doc_owned_by(session, current_user.id, doc):
         raise HTTPException(status_code=403, detail="Forbidden")
-    return _to_public(doc, _doc_names(session, doc.sample_id))
+    return _to_public(
+        doc,
+        _doc_names(session, doc.sample_id),
+        _validation_counts_map(session, [doc]).get(doc.id),
+    )
 
 
 @router.get("/{id}/jobs", response_model=ExtractionJobsPublic)

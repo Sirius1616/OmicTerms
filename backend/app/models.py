@@ -853,6 +853,10 @@ class DocumentPublic(DocumentBase):
     source_id: str | None = None
     source_url: str | None = None
     fetched_at: datetime | None = None
+    # Latest validation run summary (audit #102): None = never validated,
+    # so lists can distinguish "invalid" from "not checked yet".
+    validation_error_count: int | None = None
+    validation_warning_count: int | None = None
 
 
 class DocumentsPublic(SQLModel):

@@ -23,6 +23,10 @@ export type DocumentPublic = {
   sample_name?: string | null
   experiment_name?: string | null
   project_name?: string | null
+  sha256?: string | null
+  size_bytes?: number | null
+  validation_error_count?: number | null
+  validation_warning_count?: number | null
 }
 
 export type DocumentsPublic = {

@@ -5,6 +5,7 @@ import { FileText } from "lucide-react"
 import {
   DataTypeBadge,
   ExtractionStatusBadge,
+  ValidationBadge,
 } from "@/components/Common/DataTypeBadge"
 import { Button } from "@/components/ui/button"
 import type { DocumentPublic } from "@/types/documents"
@@ -49,7 +50,13 @@ export const columns: ColumnDef<DocumentPublic>[] = [
     accessorKey: "extraction_status",
     header: "Status",
     cell: ({ row }) => (
-      <ExtractionStatusBadge status={row.original.extraction_status} />
+      <div className="flex flex-wrap items-center gap-1">
+        <ExtractionStatusBadge status={row.original.extraction_status} />
+        <ValidationBadge
+          errorCount={row.original.validation_error_count}
+          warningCount={row.original.validation_warning_count}
+        />
+      </div>
     ),
   },
   {

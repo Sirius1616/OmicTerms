@@ -2,6 +2,10 @@ import { useSuspenseQuery } from "@tanstack/react-query"
 import { createFileRoute, Link as RouterLink } from "@tanstack/react-router"
 import { ArrowLeft, FileText } from "lucide-react"
 import { Suspense } from "react"
+import {
+  ExtractionStatusBadge,
+  ValidationBadge,
+} from "@/components/Common/DataTypeBadge"
 import { AnalyzingIndicator } from "@/components/Common/GenomicsMotif"
 import ConsensusPanel from "@/components/Documents/ConsensusPanel"
 import { DocumentChat } from "@/components/Documents/DocumentChat"
@@ -87,11 +91,30 @@ function DocumentDetailContent() {
             <h1 className="text-2xl font-bold tracking-tight">
               {getDisplayName(document)}
             </h1>
-            {document.extraction_status === "pending" ? (
-              <AnalyzingIndicator />
+            <div className="flex flex-wrap items-center gap-1">
+              {document.extraction_status === "pending" ? (
+                <AnalyzingIndicator />
+              ) : (
+                <ExtractionStatusBadge status={document.extraction_status} />
+              )}
+              <ValidationBadge
+                errorCount={document.validation_error_count}
+                warningCount={document.validation_warning_count}
+              />
+            </div>
+            {document.sha256 ? (
+              <p
+                className="font-mono text-xs break-all text-muted-foreground"
+                title={document.sha256}
+              >
+                SHA-256 {document.sha256}
+                {document.size_bytes != null
+                  ? ` · ${document.size_bytes.toLocaleString()} bytes`
+                  : ""}
+              </p>
             ) : (
-              <p className="text-sm text-muted-foreground capitalize">
-                {document.extraction_status}
+              <p className="text-xs text-muted-foreground">
+                No SHA-256 checksum recorded for this file.
               </p>
             )}
             {getSamplePath(document) && (
@@ -110,6 +133,7 @@ function DocumentDetailContent() {
           <DocumentViewer
             documentId={document.id}
             fileUrl={document.file_url}
+            displayName={getDisplayName(document)}
           />
           <ValidationPanel
             documentId={document.id}
