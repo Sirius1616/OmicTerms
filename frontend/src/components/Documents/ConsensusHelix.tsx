@@ -9,6 +9,7 @@ import {
   helixStrandX,
 } from "@/components/Common/HelixPrimitives"
 import ChemistrySummary from "@/components/Documents/ChemistrySummary"
+import { consensusMarkerOffsets } from "@/components/Documents/consensusOffsets"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { ConsensusArtifact } from "@/services/consensus"
@@ -45,10 +46,12 @@ export default function ConsensusHelix({
   const helix = useMemo(() => {
     const sequence = artifact.consensus_sequence.slice(0, MAX_BP)
     const regionStart = artifact.params.start
+    // Consensus coordinates: earlier applied indels shift later markers
+    // (issue 112).
     const appliedOffsets = new Set(
-      artifact.applied
-        .map((variant) => variant.pos - regionStart)
-        .filter((offset) => offset >= 0 && offset < sequence.length),
+      consensusMarkerOffsets(artifact.applied, regionStart).filter(
+        (offset) => offset >= 0 && offset < sequence.length,
+      ),
     )
     return { sequence, appliedOffsets }
   }, [artifact])
