@@ -95,6 +95,9 @@ function runJson(status: string, notes: string | null = null) {
               multi_allelic: 2,
               symbolic_or_unrepresentable: 1,
               not_in_region: 1,
+              invalid_allele: 1,
+              invalid_genotype: 1,
+              ref_unverifiable: 1,
             },
           }
         : null,
@@ -204,6 +207,42 @@ function artifactPayload() {
         gt: [],
         reason: "not_in_region",
         line: 4,
+      },
+      {
+        chrom: "1",
+        pos: 1400,
+        id: null,
+        ref: "A",
+        alt: "XYZ",
+        qual: null,
+        filter: "PASS",
+        gt: ["0/1"],
+        reason: "invalid_allele",
+        line: 6,
+      },
+      {
+        chrom: "1",
+        pos: 1450,
+        id: null,
+        ref: "A",
+        alt: "G",
+        qual: null,
+        filter: "PASS",
+        gt: ["0/2"],
+        reason: "invalid_genotype",
+        line: 7,
+      },
+      {
+        chrom: "1",
+        pos: 1475,
+        id: null,
+        ref: "N",
+        alt: "G",
+        qual: null,
+        filter: "PASS",
+        gt: ["0/1"],
+        reason: "ref_unverifiable",
+        line: 8,
       },
       {
         chrom: "1",
@@ -406,6 +445,15 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   await expect(skipPanel).toContainText("symbolic_or_unrepresentable")
   await expect(skipPanel).toContainText("not_in_region")
   await expect(skipPanel).toContainText("filter_not_pass")
+  // Issue 114: allele/genotype validation reasons are explained, with GT
+  await expect(skipPanel).toContainText("invalid_allele")
+  await expect(skipPanel).toContainText("not spelled with A/C/G/T/N bases")
+  await expect(skipPanel).toContainText("invalid_genotype")
+  await expect(skipPanel).toContainText("GT 0/2")
+  await expect(skipPanel).toContainText("ref_unverifiable")
+  await expect(skipPanel).toContainText(
+    "REF contains N, so it cannot be verified",
+  )
   await expect(skipPanel).toContainText("FILTER LowQual")
   await expect(skipPanel).toContainText("QUAL 5")
   await expect(skipPanel).toContainText("rs999")

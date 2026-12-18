@@ -29,7 +29,14 @@ import type { DocumentPublic } from "@/types/documents"
 const REASON_EXPLANATIONS: Record<string, string> = {
   symbolic_or_unrepresentable:
     "Symbolic or structural allele (like <DEL> or *) — cannot be spelled as bases.",
-  multi_allelic: "Multiple ALT alleles at one site — only one can be applied.",
+  multi_allelic:
+    "Multiple ALT alleles at one site and the genotypes do not select just one — only one can be applied.",
+  invalid_allele:
+    "REF or ALT is not spelled with A/C/G/T/N bases (for example XYZ, an IUPAC code, or a breakend) — never spliced in.",
+  invalid_genotype:
+    "A genotype allele does not match the ALT list (for example GT 0/2 with a single ALT).",
+  ref_unverifiable:
+    "REF contains N, so it cannot be verified against the reference.",
   ref_mismatch: "REF does not match the fetched reference at this position.",
   not_in_region: "Record falls outside the requested region.",
   extends_outside_region:
@@ -342,6 +349,9 @@ function SkippedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
                 ? ` · FILTER ${entry.filter}`
                 : ""}
               {entry.qual != null ? ` · QUAL ${entry.qual}` : ""}
+              {entry.gt && entry.gt.length > 0
+                ? ` · GT ${entry.gt.join(", ")}`
+                : ""}
             </span>
             <span className="text-xs text-muted-foreground">
               {REASON_EXPLANATIONS[entry.reason] ?? entry.reason}
