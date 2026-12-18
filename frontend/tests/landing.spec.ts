@@ -60,7 +60,7 @@ test.describe("Public landing page", () => {
         name: "Built for research data integrity",
       }),
     ).toBeVisible()
-    await expect(page.getByText("Sample data")).toBeVisible()
+    await expect(page.getByText("Sample data", { exact: true })).toBeVisible()
     await expect(
       page.getByRole("heading", { name: "No evidence, no publication." }),
     ).toBeVisible()
