@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/card"
 import type { ConsensusArtifact } from "@/services/consensus"
 
-type AnnotationResult = {
+export type AnnotationResult = {
   chrom: string
   pos: number
   ref: string
@@ -34,9 +34,13 @@ type AnnotationResult = {
   intron?: string | null
   codons?: string | null
   amino_acids?: string | null
+  alphamissense?: {
+    am_pathogenicity?: number
+    am_class?: string
+  } | null
 }
 
-type AnnotationResponse = {
+export type AnnotationResponse = {
   status: string
   stamp: {
     source: string
@@ -48,7 +52,7 @@ type AnnotationResponse = {
   results: AnnotationResult[]
 }
 
-async function fetchAnnotations(
+export async function fetchAnnotations(
   documentId: string,
   artifact: ConsensusArtifact,
 ): Promise<AnnotationResponse> {
