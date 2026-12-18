@@ -26,7 +26,7 @@ type GnomadSection = {
   } | null
 } | null
 
-type EvidenceResult = {
+export type EvidenceResult = {
   chrom: string
   pos: number
   ref: string
@@ -51,7 +51,7 @@ type EvidenceResult = {
   }
 }
 
-type EvidenceResponse = {
+export type EvidenceResponse = {
   status: string
   stamps: {
     gnomad: { source: string; dataset_label: string; retrieved_at: string }
@@ -62,12 +62,14 @@ type EvidenceResponse = {
 
 const MAX_EVIDENCE_VARIANTS = 50
 
-async function fetchEvidence(
+/** Shared evidence fetch (issues 133/135): applied variants and
+ * what-if hypothetical alleles use the same endpoint/logic. */
+export async function fetchEvidenceForVariants(
   documentId: string,
-  artifact: ConsensusArtifact,
+  assembly: "GRCh38" | "GRCh37",
+  variants: { chrom: string; pos: number; ref: string; alt: string }[],
 ): Promise<EvidenceResponse> {
   const token = localStorage.getItem("access_token")
-  const assembly = artifact.params.assembly === "GRCh37" ? "GRCh37" : "GRCh38"
   const response = await fetch(
     `${OpenAPI.BASE}/api/v1/documents/${documentId}/consensus/evidence`,
     {
@@ -78,9 +80,7 @@ async function fetchEvidence(
       },
       body: JSON.stringify({
         assembly,
-        variants: artifact.applied
-          .slice(0, MAX_EVIDENCE_VARIANTS)
-          .map((v) => ({ chrom: v.chrom, pos: v.pos, ref: v.ref, alt: v.alt })),
+        variants: variants.slice(0, MAX_EVIDENCE_VARIANTS),
       }),
     },
   )
@@ -88,13 +88,29 @@ async function fetchEvidence(
   return (await response.json()) as EvidenceResponse
 }
 
-function formatAf(af: number | null | undefined): string {
+async function fetchEvidence(
+  documentId: string,
+  artifact: ConsensusArtifact,
+): Promise<EvidenceResponse> {
+  return fetchEvidenceForVariants(
+    documentId,
+    artifact.params.assembly === "GRCh37" ? "GRCh37" : "GRCh38",
+    artifact.applied.map((v) => ({
+      chrom: v.chrom,
+      pos: v.pos,
+      ref: v.ref,
+      alt: v.alt,
+    })),
+  )
+}
+
+export function formatAf(af: number | null | undefined): string {
   if (af === null || af === undefined) return "—"
   if (af === 0) return "0 (observed, AC 0)"
   return af < 0.001 ? af.toExponential(2) : af.toFixed(4)
 }
 
-function clinvarVariant(
+export function clinvarVariant(
   classification: string | null | undefined,
 ): "default" | "secondary" | "destructive" | "outline" {
   const text = (classification ?? "").toLowerCase()
