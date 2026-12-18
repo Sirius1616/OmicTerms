@@ -221,3 +221,25 @@ def test_summarize_stamps_methods_and_citations():
     assert "Gardiner-Garden" in summary["citations"][1]
     assert summary["tm_inputs"]["na_concentration_m"] == 0.05
     assert summary["tm_inputs"]["strand_concentration_m"] == 0.5e-6
+
+
+def test_summarize_iupac_ambiguity_codes_are_non_acgt():
+    # Issue 117: het IUPAC rendering puts ambiguity codes (R = A/G) in
+    # the consensus. Chemistry must treat them as non-callable: GC% over
+    # ACGT bases only, Tm undefined with a note, CpG counts never treat
+    # R as C or G, and the full length stays in the CpG denominator.
+    summary = chemistry.summarize("RCGTACGTAC")
+    # Callable bases CGTACGTAC: G/C count 5 of 9.
+    assert summary["gc_percent"] == pytest.approx(100.0 * 5 / 9)
+    assert summary["n_non_acgt_bases"] == 1
+    assert summary["tm_celsius"] is None
+    assert "non-ACGT" in summary["tm_note"]
+    assert summary["cpg"]["n"] == 10
+    assert summary["cpg"]["n_c"] == 3
+    assert summary["cpg"]["n_g"] == 2
+    assert summary["cpg"]["n_cpg"] == 2
+    # All-ambiguity sequence: nothing callable, no invented numbers.
+    summary = chemistry.summarize("RYSWKM" * 40)
+    assert summary["gc_percent"] is None
+    assert summary["tm_celsius"] is None
+    assert summary["cpg_island"] is None

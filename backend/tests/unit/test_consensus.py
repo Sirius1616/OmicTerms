@@ -1,7 +1,8 @@
 """Story 68-A — consensus core unit tests (no DB, no network).
 
 Covers the deterministic pieces in isolation: coordinate conversion,
-union-genotype semantics, every machine-readable skip reason, REF honesty,
+sample selection and het rendering, every machine-readable skip reason,
+REF honesty,
 overlap resolution, MNV/indel application, genome/assembly resolution, and
 region validation.
 """
@@ -14,7 +15,9 @@ from app.services.consensus import (
     classify_and_apply,
     normalize_chrom,
     parse_vcf_records,
+    parse_vcf_sample_names,
     resolve_genome,
+    resolve_sample_selection,
     validate_region,
 )
 
@@ -75,14 +78,20 @@ def test_snv_mnv_and_anchored_indel_apply():
         {
             "chrom": "7", "pos": 1, "id": None, "ref": "A", "alt": "T",
             "qual": None, "filter": ".", "gt": [], "line": 1,
+            "genotype_class": "sites_only", "het_mode": "alt",
+            "rendered_alt": "T",
         },
         {
             "chrom": "7", "pos": 3, "id": None, "ref": "GTA", "alt": "GTC",
             "qual": None, "filter": ".", "gt": [], "line": 1,
+            "genotype_class": "sites_only", "het_mode": "alt",
+            "rendered_alt": "GTC",
         },
         {
             "chrom": "7", "pos": 6, "id": None, "ref": "CGT", "alt": "C",
             "qual": None, "filter": ".", "gt": [], "line": 1,
+            "genotype_class": "sites_only", "het_mode": "alt",
+            "rendered_alt": "C",
         },
     ]
     assert consensus == "TCGTCCAC"
@@ -573,6 +582,7 @@ def test_non_pass_record_applies_only_with_include_filtered_opt_in():
             "chrom": "7", "pos": 1, "id": "rs123", "ref": "A", "alt": "T",
             "qual": 5.0, "filter": "LowQual;strand_bias",
             "gt": ["0/1", "0/0"], "line": 1,
+            "genotype_class": "het", "het_mode": "alt", "rendered_alt": "T",
         }
     ]
 
@@ -595,9 +605,11 @@ def _vcf_samples(text: str, samples: tuple[str, ...] = ("S1",)) -> str:
     return header + text
 
 
-def _classify_vcf(text: str, reference: str = "ACGTACGTAC"):
+def _classify_vcf(text: str, reference: str = "ACGTACGTAC", **kwargs):
     records, _ = parse_vcf_records(text)
-    return classify_and_apply(reference, 0, len(reference), records, "chr7")
+    return classify_and_apply(
+        reference, 0, len(reference), records, "chr7", **kwargs
+    )
 
 
 @pytest.mark.parametrize(
@@ -683,12 +695,14 @@ def test_non_integer_gt_token_is_invalid_genotype(gt):
 
 
 def test_one_invalid_sample_skips_record_despite_valid_carrier():
-    # Documented decision: corrupt genotype data skips the whole record;
-    # the consensus never guesses which sample to trust.
+    # Union mode scopes every sample: corrupt genotype data skips the
+    # whole record; the consensus never guesses which sample to trust.
+    # (A single selected sample is judged on its own GT — issue 117
+    # tests below.)
     text = _vcf_samples(
         "7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/2\n", samples=("S1", "S2")
     )
-    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text, union=True)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["invalid_genotype"]
@@ -704,8 +718,9 @@ def test_truncated_first_sample_does_not_hide_carrying_second():
     records, _ = parse_vcf_records(text)
     assert records[0].gt == (".", "0/1")  # truncated sample is missing
     assert records[0].has_gt and records[0].carries_alt
+    # Union mode: the truncated S1 must not hide the carrying S2.
     consensus, applied, skipped, _out_of_region = classify_and_apply(
-        "ACGTACGTAC", 0, 10, records, "chr7"
+        "ACGTACGTAC", 0, 10, records, "chr7", union=True
     )
     assert skipped == []
     assert len(applied) == 1
@@ -751,7 +766,7 @@ def test_multi_allelic_union_across_samples_selecting_same_alt_applies():
         "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/1\t1/1\n",
         samples=("S1", "S2"),
     )
-    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text, union=True)
     assert skipped == []
     assert consensus == "GCGTACGTAC"
     assert applied[0]["alt"] == "G"
@@ -760,7 +775,7 @@ def test_multi_allelic_union_across_samples_selecting_same_alt_applies():
         "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/0\t0/2\n",
         samples=("S1", "S2"),
     )
-    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text, union=True)
     assert skipped == []
     assert consensus == "TCGTACGTAC"
     assert applied[0]["alt"] == "T"
@@ -778,7 +793,11 @@ def test_conflicting_multi_allelic_carriers_are_skipped(gt_columns, samples):
         "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t" + "\t".join(gt_columns) + "\n",
         samples=samples,
     )
-    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
+    # Cross-sample disagreement is a union-mode conflict; a lone sample
+    # carrying both ALTs conflicts under any selection.
+    consensus, applied, skipped, _out_of_region = _classify_vcf(
+        text, union=len(samples) > 1
+    )
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["multi_allelic"]
@@ -860,3 +879,252 @@ def test_large_vcf_out_of_region_records_do_not_flood_skipped_list():
     assert out_of_region == 19_997
     # Every record is accounted for exactly once.
     assert len(records) == len(applied) + len(skipped) + out_of_region
+
+
+# --- Issue 117: sample picker and het handling modes ---
+# Default is the FIRST sample (not the old union); union is explicit and
+# labelled; het sites render as ALT / IUPAC / N per het_mode.
+
+
+def test_parse_vcf_sample_names_reads_header_columns():
+    text = _vcf_samples("", samples=("Alice", "Bob"))
+    assert parse_vcf_sample_names(text) == ["Alice", "Bob"]
+    # Sites-only headers (8 fixed columns) have no samples.
+    assert parse_vcf_sample_names(_vcf("")) == []
+    # FORMAT with no sample after it is still sites-only.
+    assert (
+        parse_vcf_sample_names(
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\n"
+        )
+        == []
+    )
+
+
+def test_resolve_sample_selection_defaults_to_first_sample():
+    assert resolve_sample_selection(["S1", "S2"], None) == ("S1", 0, False)
+    assert resolve_sample_selection(["S1", "S2"], "S2") == ("S2", 1, False)
+    assert resolve_sample_selection(["S1", "S2"], "union") == (
+        "union",
+        None,
+        True,
+    )
+    # Sites-only: no request is fine and stamps None.
+    assert resolve_sample_selection([], None) == (None, None, False)
+
+
+def test_resolve_sample_selection_unknown_lists_available():
+    with pytest.raises(ConsensusInputError, match="Unknown sample 'S3'"):
+        resolve_sample_selection(["S1", "S2"], "S3")
+    try:
+        resolve_sample_selection(["S1", "S2"], "S3")
+    except ConsensusInputError as error:
+        assert "S1, S2" in str(error)
+        assert "union" in str(error)
+
+
+def test_resolve_sample_selection_sites_only_refuses_any_sample():
+    for requested in ("S1", "union"):
+        with pytest.raises(ConsensusInputError, match="sites-only"):
+            resolve_sample_selection([], requested)
+
+
+def test_resolve_sample_selection_duplicate_name_is_ambiguous():
+    with pytest.raises(ConsensusInputError, match="appears 2 times"):
+        resolve_sample_selection(["S1", "S1"], "S1")
+    # Default-first and union still work with duplicate columns.
+    assert resolve_sample_selection(["S1", "S1"], None) == ("S1", 0, False)
+    assert resolve_sample_selection(["S1", "S1"], "union")[2] is True
+
+
+def _two_sample_vcf() -> str:
+    # Variant carried only by S2; S1 is hom-ref.
+    return _vcf_samples(
+        "7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/0\t0/1\n", samples=("S1", "S2")
+    )
+
+
+def test_default_first_sample_does_not_apply_second_samples_variant():
+    consensus, applied, skipped, _ = _classify_vcf(_two_sample_vcf())
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["no_alt_genotype"]
+
+
+def test_selected_second_sample_applies_its_variant():
+    consensus, applied, skipped, _ = _classify_vcf(
+        _two_sample_vcf(), sample_index=1
+    )
+    assert skipped == []
+    assert consensus == "GCGTACGTAC"
+    assert applied[0]["genotype_class"] == "het"
+    assert applied[0]["het_mode"] == "alt"
+    assert applied[0]["rendered_alt"] == "G"
+    assert "het_note" not in applied[0]
+
+
+def test_union_applies_variant_carried_by_any_sample():
+    consensus, applied, skipped, _ = _classify_vcf(_two_sample_vcf(), union=True)
+    assert skipped == []
+    assert consensus == "GCGTACGTAC"
+    assert applied[0]["genotype_class"] == "het"
+
+
+def test_selected_sample_multi_allelic_resolution_is_per_sample():
+    # S1 selects ALT 1, S2 selects ALT 2: each selection resolves its
+    # own ALT; only union sees a conflict.
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/1\t0/2\n", samples=("S1", "S2")
+    )
+    consensus, applied, _, _ = _classify_vcf(text, sample_index=0)
+    assert consensus == "GCGTACGTAC" and applied[0]["alt"] == "G"
+    consensus, applied, _, _ = _classify_vcf(text, sample_index=1)
+    assert consensus == "TCGTACGTAC" and applied[0]["alt"] == "T"
+    consensus, applied, skipped, _ = _classify_vcf(text, union=True)
+    assert applied == [] and consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["multi_allelic"]
+
+
+def test_selected_sample_ignores_other_samples_invalid_gt():
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/2\n", samples=("S1", "S2")
+    )
+    consensus, applied, skipped, _ = _classify_vcf(text, sample_index=0)
+    assert skipped == [] and consensus == "GCGTACGTAC"
+    # Selecting the corrupt sample itself still refuses honestly.
+    consensus, applied, skipped, _ = _classify_vcf(text, sample_index=1)
+    assert applied == [] and consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["invalid_genotype"]
+
+
+def test_sites_only_behaviour_preserved_and_stamped():
+    text = _vcf("7\t1\t.\tA\tG\t.\tPASS\t.\n")
+    for het_mode in ("alt", "iupac", "mask_n"):
+        consensus, applied, skipped, _ = _classify_vcf(text, het_mode=het_mode)
+        assert skipped == []
+        # Het mode is irrelevant sites-only: ALT applies, mode stamped.
+        assert consensus == "GCGTACGTAC"
+        assert applied[0]["genotype_class"] == "sites_only"
+        assert applied[0]["het_mode"] == het_mode
+        assert applied[0]["rendered_alt"] == "G"
+
+
+@pytest.mark.parametrize(
+    "ref,alt,code",
+    [
+        ("A", "G", "R"),
+        ("G", "A", "R"),
+        ("C", "T", "Y"),
+        ("T", "C", "Y"),
+        ("G", "C", "S"),
+        ("A", "T", "W"),
+        ("G", "T", "K"),
+        ("A", "C", "M"),
+    ],
+)
+def test_het_snv_iupac_codes(ref, alt, code):
+    reference = ref + "CGTACGTAC"
+    text = _vcf_samples(f"7\t1\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, skipped, _ = _classify_vcf(
+        text, reference, het_mode="iupac"
+    )
+    assert skipped == []
+    assert consensus == code + reference[1:]
+    assert applied[0]["genotype_class"] == "het"
+    assert applied[0]["rendered_alt"] == code
+    assert code in applied[0]["het_note"]
+
+
+def test_het_snv_each_mode():
+    text = _vcf_samples("7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="alt")
+    assert consensus == "GCGTACGTAC"
+    assert applied[0]["rendered_alt"] == "G"
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="iupac")
+    assert consensus == "RCGTACGTAC"  # A/G = R
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="mask_n")
+    assert consensus == "NCGTACGTAC"
+    assert applied[0]["rendered_alt"] == "N"
+    assert "masked as N" in applied[0]["het_note"]
+
+
+def test_het_insertion_per_mode():
+    # Het +2 insertion after pos1 A -> ATT.
+    text = _vcf_samples("7\t1\t.\tA\tATT\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="alt")
+    assert consensus == "ATTCGTACGTAC"
+    # IUPAC cannot spell a length change: ALT applies, flagged.
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="iupac")
+    assert consensus == "ATTCGTACGTAC"
+    assert applied[0]["rendered_alt"] == "ATT"
+    assert applied[0]["het_indel_iupac_fallback"] is True
+    assert "cannot represent" in applied[0]["het_note"]
+    # Masking keeps the ALT length: NNN replaces the ATT span.
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="mask_n")
+    assert consensus == "NNNCGTACGTAC"
+    assert applied[0]["rendered_alt"] == "NNN"
+    assert "ALT length" in applied[0]["het_note"]
+
+
+def test_het_deletion_and_mnv_per_mode():
+    # Het deletion CGT -> C at pos2.
+    text = _vcf_samples("7\t2\t.\tCGT\tC\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="iupac")
+    assert consensus == "ACACGTAC"
+    assert applied[0]["het_indel_iupac_fallback"] is True
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="mask_n")
+    assert consensus == "ANACGTAC"  # ALT span (1 bp) masked
+    assert applied[0]["rendered_alt"] == "N"
+    # Het MNV ACG -> TTT at pos1: same documented behaviour.
+    text = _vcf_samples("7\t1\t.\tACG\tTTT\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="iupac")
+    assert consensus == "TTTTACGTAC"
+    assert applied[0]["het_indel_iupac_fallback"] is True
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="mask_n")
+    assert consensus == "NNNTACGTAC"
+
+
+@pytest.mark.parametrize("gt", ["1/1", "1|1", "1"])
+def test_hom_alt_unaffected_by_het_mode(gt):
+    text = _vcf_samples(f"7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t{gt}\n")
+    for het_mode in ("alt", "iupac", "mask_n"):
+        consensus, applied, skipped, _ = _classify_vcf(text, het_mode=het_mode)
+        assert skipped == []
+        assert consensus == "GCGTACGTAC"
+        assert applied[0]["genotype_class"] == "hom_alt"
+        assert applied[0]["rendered_alt"] == "G"
+        assert "het_note" not in applied[0]
+
+
+def test_partial_missing_genotype_is_het_not_hom():
+    text = _vcf_samples("7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t./1\n")
+    consensus, applied, _, _ = _classify_vcf(text, het_mode="iupac")
+    assert consensus == "RCGTACGTAC"
+    assert applied[0]["genotype_class"] == "het"
+
+
+def test_union_genotype_class_hom_carrier_wins_over_het():
+    # S1 het, S2 hom-alt: the union already contains the ALT in full,
+    # so het rendering must not downgrade it to an ambiguity code.
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n", samples=("S1", "S2")
+    )
+    consensus, applied, _, _ = _classify_vcf(
+        text, union=True, het_mode="iupac"
+    )
+    assert consensus == "GCGTACGTAC"
+    assert applied[0]["genotype_class"] == "hom_alt"
+    # All carriers het: union renders het.
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/1\n", samples=("S1", "S2")
+    )
+    consensus, applied, _, _ = _classify_vcf(
+        text, union=True, het_mode="iupac"
+    )
+    assert consensus == "RCGTACGTAC"
+    assert applied[0]["genotype_class"] == "het"
+
+
+def test_invalid_het_mode_refuses():
+    text = _vcf_samples("7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n")
+    with pytest.raises(ConsensusInputError, match="Invalid het_mode"):
+        _classify_vcf(text, het_mode="phased")
