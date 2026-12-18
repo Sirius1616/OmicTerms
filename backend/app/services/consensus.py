@@ -68,11 +68,19 @@ Policies (deliberate, documented):
   to ``counts.skipped``.
 - **Region honesty**: regions beyond the bundled GRCh38 contig lengths (or
   the VCF's own ``##contig`` declarations) are refused, never truncated.
+- **Determinism (issue 116)**: the artifact payload is content-addressed by
+  its canonical-JSON sha256, so it must not carry run-specific retrieval
+  facts — ``fetched_at``/``cache_hit`` live in the run's ``runtime_info``
+  only. Identical inputs produce a byte-identical payload (and hash)
+  whether the reference came from cache or the network. The payload
+  stamps ``consensus_sequence_sha256`` and ``reference_sequence_sha256``
+  so either sequence can be verified without trusting the file.
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import math
 import re
 import uuid
@@ -626,8 +634,15 @@ def build_consensus_payload(
     end: int,
     genome: str | None,
     include_filtered: bool = False,
-) -> dict[str, Any]:
-    """Compute the full consensus payload for one region (no run lifecycle)."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compute the full consensus payload for one region (no run lifecycle).
+
+    Returns ``(payload, reference_runtime)``: the payload is the
+    deterministic, content-addressed artifact body; ``reference_runtime``
+    carries the run-specific retrieval facts (``fetched_at``,
+    ``cache_hit``) that must stay out of the hashed payload (issue 116)
+    and belong in the run's ``runtime_info``.
+    """
     validate_region(chrom, start, end)
     declared = _declared_assembly_for(session, document)
     resolved_genome, assembly, assembly_declared = resolve_genome(genome, declared)
@@ -655,7 +670,7 @@ def build_consensus_payload(
 
     chem = chemistry.summarize(consensus)
 
-    return {
+    payload = {
         "kind": "consensus_sequence",
         "tool": TOOL_NAME,
         "tool_version": TOOL_VERSION,
@@ -672,18 +687,26 @@ def build_consensus_payload(
             "phasing": "none (union GT — one ALT selected across samples applies)",
             "include_filtered": include_filtered,
         },
+        # Provenance that is a function of the inputs only — no
+        # fetched_at/cache_hit here, or the content hash would change
+        # between a cache hit and a network fetch (issue 116).
         "reference": {
             "genome": reference.genome,
             "accession": f"UCSC {reference.genome}",
             "source": reference.retrieval["source"],
             "source_url": reference.retrieval["source_url"],
-            "fetched_at": reference.retrieval["fetched_at"],
             "response_sha256": reference.retrieval["response_sha256"],
+            "sequence_sha256": reference.retrieval["sequence_sha256"],
             "cache_key_sha256": reference.retrieval["cache_key_sha256"],
-            "cache_hit": reference.retrieval["cache_hit"],
         },
         "consensus_sequence": consensus,
+        "consensus_sequence_sha256": hashlib.sha256(
+            consensus.encode("utf-8")
+        ).hexdigest(),
         "reference_sequence": reference.sequence,
+        "reference_sequence_sha256": hashlib.sha256(
+            reference.sequence.encode("utf-8")
+        ).hexdigest(),
         "applied": applied,
         "skipped": skipped,
         "chemistry": chem,
@@ -698,6 +721,11 @@ def build_consensus_payload(
             "out_of_region": out_of_region,
         },
     }
+    reference_runtime = {
+        "fetched_at": reference.retrieval["fetched_at"],
+        "cache_hit": reference.retrieval["cache_hit"],
+    }
+    return payload, reference_runtime
 
 
 def execute_consensus(
@@ -718,7 +746,7 @@ def execute_consensus(
     if not runs_service.start_run(session, run):
         return run
     try:
-        payload = build_consensus_payload(
+        payload, reference_runtime = build_consensus_payload(
             session,
             document,
             chrom=chrom,
@@ -743,24 +771,34 @@ def execute_consensus(
         session.commit()
         session.refresh(artifact)
 
+        # Chemistry values may legitimately be None (Tm past 100 bp, O/E
+        # without C or G, island unjudgeable) — read them null-safely so
+        # runtime_info records the honest null instead of crashing.
+        chem = payload.get("chemistry") or {}
+        cpg = chem.get("cpg") or {}
         run.runtime_info = {
             "region": payload["params"],
             "reference": {
                 "accession": payload["reference"]["accession"],
                 "response_sha256": payload["reference"]["response_sha256"],
-                "cache_hit": payload["reference"]["cache_hit"],
+                "sequence_sha256": payload["reference"]["sequence_sha256"],
+                # Run-specific retrieval facts live here, not in the
+                # hashed artifact payload (issue 116).
+                "fetched_at": reference_runtime["fetched_at"],
+                "cache_hit": reference_runtime["cache_hit"],
             },
+            "consensus_sequence_sha256": payload[
+                "consensus_sequence_sha256"
+            ],
             "counts": payload["counts"],
             "skipped_reasons": _count_reasons(
                 payload["skipped"], payload["counts"]["out_of_region"]
             ),
             "chemistry": {
-                "gc_percent": payload["chemistry"]["gc_percent"],
-                "tm_celsius": payload["chemistry"]["tm_celsius"],
-                "observed_expected": payload["chemistry"]["cpg"][
-                    "observed_expected"
-                ],
-                "cpg_island": payload["chemistry"]["cpg_island"],
+                "gc_percent": chem.get("gc_percent"),
+                "tm_celsius": chem.get("tm_celsius"),
+                "observed_expected": cpg.get("observed_expected"),
+                "cpg_island": chem.get("cpg_island"),
             },
         }
         session.add(run)
