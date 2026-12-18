@@ -1015,3 +1015,236 @@ def test_consensus_regions_gzipped_and_no_variants(upload_env, client, session):
     assert body["contigs"] == []
     assert body["first_variant"] is None
     assert body["suggestions"] == []
+
+
+# Issue 119: run history per document + finding-evidence linkage.
+
+
+def test_consensus_run_history_lists_document_runs_newest_first(
+    upload_env, ucsc_mock, client, session
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import AnalysisRun
+
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    other_document = _upload_variants(client, owner, sample_id, _vcf())
+
+    first = _queue_consensus(
+        client, owner, document["id"], {"chrom": "chr1", "start": 1, "end": 30}
+    )
+    second = _queue_consensus(
+        client,
+        owner,
+        document["id"],
+        {"chrom": "chr1", "start": 1, "end": 20, "het_mode": "iupac"},
+    )
+    # A consensus run on another document in the same project and a
+    # non-consensus run must not leak into this document's history.
+    _queue_consensus(
+        client,
+        owner,
+        other_document["id"],
+        {"chrom": "chr1", "start": 1, "end": 30},
+    )
+    project_id = first["project_id"]
+    other_tool = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"tool_name": "matrix-de", "input_refs": []},
+        headers=owner,
+    )
+    assert other_tool.status_code == 201, other_tool.text
+
+    # A failed run and a legacy run identified only by its input_refs
+    # stamp (no document_id parameter) both belong in the history.
+    base_time = datetime(2026, 12, 18, tzinfo=UTC)
+    failed = AnalysisRun(
+        project_id=uuid.UUID(project_id),
+        tool_name="variant-consensus",
+        tool_version="1.0",
+        adapter_id="reference:ucsc:v1",
+        parameters={
+            "chrom": "chr1",
+            "start": 1,
+            "end": 10,
+            "document_id": document["id"],
+        },
+        input_refs=[{"document_id": document["id"]}],
+        status=AnalysisRunStatus.failed,
+        notes="reference fetch failed",
+        created_at=base_time + timedelta(days=1),
+    )
+    legacy = AnalysisRun(
+        project_id=uuid.UUID(project_id),
+        tool_name="variant-consensus",
+        tool_version="1.0",
+        parameters={"chrom": "chr1", "start": 1, "end": 5},
+        input_refs=[{"document_id": document["id"], "sha256": "a" * 64}],
+        status=AnalysisRunStatus.succeeded,
+        created_at=base_time,
+    )
+    session.add(failed)
+    session.add(legacy)
+    session.commit()
+
+    response = client.get(
+        f"/api/v1/documents/{document['id']}/consensus/runs", headers=owner
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["document_id"] == document["id"]
+    assert body["count"] == 4
+    ids = [run["id"] for run in body["data"]]
+    # Newest first: the failed run (explicit future created_at), then
+    # the two queued runs in reverse queue order, then the legacy run.
+    assert ids == [str(failed.id), second["id"], first["id"], str(legacy.id)]
+    by_id = {run["id"]: run for run in body["data"]}
+    assert by_id[str(failed.id)]["status"] == "failed"
+    assert by_id[str(failed.id)]["notes"] == "reference fetch failed"
+    assert by_id[second["id"]]["parameters"]["het_mode"] == "iupac"
+    assert by_id[second["id"]]["parameters"]["end"] == 20
+    assert by_id[first["id"]]["runtime_info"]["counts"]["applied"] == 1
+
+    # Pagination slices the same newest-first list; count stays total.
+    page = client.get(
+        f"/api/v1/documents/{document['id']}/consensus/runs",
+        params={"skip": 1, "limit": 2},
+        headers=owner,
+    ).json()
+    assert page["count"] == 4
+    assert [run["id"] for run in page["data"]] == [second["id"], first["id"]]
+
+    # The other document sees only its own run.
+    other = client.get(
+        f"/api/v1/documents/{other_document['id']}/consensus/runs",
+        headers=owner,
+    ).json()
+    assert other["count"] == 1
+
+
+def test_consensus_run_history_ownership_and_type_refusals(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    _queue_consensus(
+        client, owner, document["id"], {"chrom": "chr1", "start": 1, "end": 30}
+    )
+
+    intruder_email = _email("history-intruder")
+    from tests.utils.user import create_user, login_headers
+
+    create_user(session, intruder_email)
+    intruder = login_headers(client, intruder_email)
+    assert (
+        client.get(
+            f"/api/v1/documents/{document['id']}/consensus/runs",
+            headers=intruder,
+        ).status_code
+        == 404
+    )
+    assert client.get(
+        f"/api/v1/documents/{document['id']}/consensus/runs"
+    ).status_code in (401, 403)
+    assert (
+        client.get(
+            f"/api/v1/documents/{uuid.uuid4()}/consensus/runs", headers=owner
+        ).status_code
+        == 404
+    )
+
+    expression = client.post(
+        "/api/v1/documents/",
+        files={"file": ("counts.tsv", b"gene\tS1\nTP53\t1.0\n", "text/plain")},
+        data={"sample_id": sample_id, "data_type": "expression"},
+        headers=owner,
+    ).json()
+    response = client.get(
+        f"/api/v1/documents/{expression['id']}/consensus/runs", headers=owner
+    )
+    assert response.status_code == 422, response.text
+    assert "variant documents only" in response.json()["detail"]
+
+
+def test_consensus_run_attaches_as_finding_evidence(
+    upload_env, ucsc_mock, client, session
+):
+    """Issue 119: a succeeded consensus run is ordinary run evidence —
+    the existing findings API accepts it (label resolves to the tool
+    name), and cross-project attachment is still rejected."""
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf())
+    run = _queue_consensus(
+        client, owner, document["id"], {"chrom": "chr1", "start": 1, "end": 30}
+    )
+    assert run["status"] == AnalysisRunStatus.succeeded.value
+    project_id = run["project_id"]
+
+    finding = client.post(
+        f"/api/v1/projects/{project_id}/findings",
+        json={
+            "title": "chr1 consensus carries the S1 call",
+            "summary": "Reconstructed region shows the applied variant.",
+            "evidence": [],
+        },
+        headers=owner,
+    )
+    assert finding.status_code == 201, finding.text
+    finding_id = finding.json()["id"]
+
+    quote = {
+        "field": "consensus_sequence",
+        "region": "chr1:1-30",
+        "genome": "hg38",
+        "sample": "S1",
+        "het_mode": "alt",
+        "consensus_sequence_sha256": run["runtime_info"]["consensus_sequence_sha256"],
+    }
+    attached = client.post(
+        f"/api/v1/findings/{finding_id}/evidence",
+        json={
+            "target_type": "run",
+            "target_id": run["id"],
+            "role": "supporting",
+            "quote_or_field": quote,
+        },
+        headers=owner,
+    )
+    assert attached.status_code == 200, attached.text
+    body = attached.json()
+    assert body["target_type"] == "run"
+    assert body["target_id"] == run["id"]
+    assert body["role"] == "supporting"
+    assert body["label"] == "variant-consensus"
+    assert body["quote_or_field"] == quote
+
+    # The finding now lists the consensus run among its evidence.
+    fetched = client.get(f"/api/v1/findings/{finding_id}", headers=owner).json()
+    assert [e["target_id"] for e in fetched["evidence"]] == [run["id"]]
+
+    # A finding in another project cannot cite this run.
+    other_project = client.post(
+        "/api/v1/projects/",
+        json={"name": f"Other-{uuid.uuid4().hex[:6]}"},
+        headers=owner,
+    ).json()
+    other_finding = client.post(
+        f"/api/v1/projects/{other_project['id']}/findings",
+        json={"title": "Elsewhere", "summary": "Different project.", "evidence": []},
+        headers=owner,
+    ).json()
+    rejected = client.post(
+        f"/api/v1/findings/{other_finding['id']}/evidence",
+        json={
+            "target_type": "run",
+            "target_id": run["id"],
+            "role": "supporting",
+        },
+        headers=owner,
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert "Cross-project" in rejected.json()["detail"]
