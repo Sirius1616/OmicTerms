@@ -75,7 +75,16 @@ export type ConsensusArtifact = {
   chemistry: ConsensusChemistry
   applied: AppliedVariant[]
   skipped: SkippedVariant[]
-  counts: { records: number; applied: number; skipped: number }
+  counts: {
+    records: number
+    applied: number
+    // Backward-compatible total: skipped_in_region + out_of_region.
+    // The breakdown fields are absent on artifacts stored before
+    // issue 115, whose skipped list may still contain out-of-region rows.
+    skipped: number
+    skipped_in_region?: number
+    out_of_region?: number
+  }
 }
 
 export type ConsensusArtifactPayload = ConsensusArtifact

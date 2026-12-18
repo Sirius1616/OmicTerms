@@ -2,6 +2,10 @@ import AxeBuilder from "@axe-core/playwright"
 import { expect, type Page, test } from "@playwright/test"
 
 import {
+  formatConsensusCounts,
+  resolveConsensusCounts,
+} from "../src/components/Documents/consensusCounts"
+import {
   consensusMarkerOffsets,
   referenceMarkerOffsets,
 } from "../src/components/Documents/consensusOffsets"
@@ -90,14 +94,22 @@ function runJson(status: string, notes: string | null = null) {
     runtime_info:
       status === "succeeded"
         ? {
-            counts: { records: 6, applied: 2, skipped: 4 },
+            counts: {
+              records: 63,
+              applied: 2,
+              skipped: 61,
+              skipped_in_region: 60,
+              out_of_region: 1,
+            },
             skipped_reasons: {
-              multi_allelic: 2,
+              multi_allelic: 1,
               symbolic_or_unrepresentable: 1,
               not_in_region: 1,
               invalid_allele: 1,
               invalid_genotype: 1,
               ref_unverifiable: 1,
+              filter_not_pass: 1,
+              ref_mismatch: 54,
             },
           }
         : null,
@@ -197,18 +209,6 @@ function artifactPayload() {
         line: 3,
       },
       {
-        chrom: "2",
-        pos: 5,
-        id: null,
-        ref: "A",
-        alt: "G",
-        qual: null,
-        filter: ".",
-        gt: [],
-        reason: "not_in_region",
-        line: 4,
-      },
-      {
         chrom: "1",
         pos: 1400,
         id: null,
@@ -256,8 +256,28 @@ function artifactPayload() {
         reason: "filter_not_pass",
         line: 5,
       },
+      // Generated rows so the panel must paginate (60 listed skips,
+      // rendered 50 at a time) instead of rendering unbounded.
+      ...Array.from({ length: 54 }, (_, i) => ({
+        chrom: "1",
+        pos: 1600 + i,
+        id: null,
+        ref: "A",
+        alt: "T",
+        qual: null,
+        filter: "PASS",
+        gt: ["0/1"],
+        reason: "ref_mismatch",
+        line: 100 + i,
+      })),
     ],
-    counts: { records: 4, applied: 2, skipped: 3 },
+    counts: {
+      records: 63,
+      applied: 2,
+      skipped: 61,
+      skipped_in_region: 60,
+      out_of_region: 1,
+    },
   }
 }
 
@@ -364,6 +384,33 @@ async function mockDocumentAndConsensus(
 
 test.use({ storageState: { cookies: [], origins: [] } })
 
+test("consensus counts: region breakdown, with old-artifact fallback", () => {
+  // New artifact: in-region skips listed, out-of-region counted only.
+  const current = {
+    records: 63,
+    applied: 2,
+    skipped: 61,
+    skipped_in_region: 60,
+    out_of_region: 1,
+  }
+  expect(resolveConsensusCounts(current)).toEqual({
+    records: 63,
+    applied: 2,
+    skipped: 61,
+    skippedInRegion: 60,
+    outOfRegion: 1,
+    hasRegionBreakdown: true,
+  })
+  expect(formatConsensusCounts(current)).toBe(
+    "2 applied · 60 skipped in region · 1 outside region",
+  )
+  // Old artifact without the breakdown: plain total, never relabelled
+  // as in-region (its skipped list may contain out-of-region rows).
+  const legacy = { records: 4, applied: 2, skipped: 3 }
+  expect(resolveConsensusCounts(legacy).hasRegionBreakdown).toBe(false)
+  expect(formatConsensusCounts(legacy)).toBe("2 applied · 3 skipped")
+})
+
 test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   page,
 }) => {
@@ -443,7 +490,17 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   await expect(skipPanel).toBeVisible()
   await expect(skipPanel).toContainText("multi_allelic")
   await expect(skipPanel).toContainText("symbolic_or_unrepresentable")
-  await expect(skipPanel).toContainText("not_in_region")
+  // Issue 115: out-of-region records are counted, not listed as rows.
+  await expect(skipPanel).not.toContainText("not_in_region")
+  await expect(skipPanel).toContainText(
+    "1 record outside the region is counted in the totals above, not listed here",
+  )
+  await expect(page.getByTestId("consensus-run-counts")).toContainText(
+    "2 applied · 60 skipped in region · 1 outside region of 63 records",
+  )
+  await expect(page.getByTestId("consensus-counts-badge")).toContainText(
+    "2 applied · 60 skipped in region · 1 outside region",
+  )
   await expect(skipPanel).toContainText("filter_not_pass")
   // Issue 114: allele/genotype validation reasons are explained, with GT
   await expect(skipPanel).toContainText("invalid_allele")
@@ -460,6 +517,16 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   await expect(page.getByTestId("skipped-variant-row").first()).toContainText(
     "Multiple ALT alleles at one site",
   )
+
+  // Issue 115: the skipped list paginates at 50 rows, never unbounded.
+  await expect(page.getByTestId("skipped-variant-row")).toHaveCount(50)
+  await expect(page.getByTestId("skipped-showing-count")).toContainText(
+    "Showing 50 of 60 skipped records",
+  )
+  await page.getByTestId("skipped-show-more").click()
+  await expect(page.getByTestId("skipped-variant-row")).toHaveCount(60)
+  await page.getByTestId("skipped-show-fewer").click()
+  await expect(page.getByTestId("skipped-variant-row")).toHaveCount(50)
 
   // Level 2: illustrative helix — real sequence, schematic geometry, caption
   const helix = page.getByTestId("consensus-helix")

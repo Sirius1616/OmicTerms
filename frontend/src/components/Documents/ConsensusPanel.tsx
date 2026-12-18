@@ -3,6 +3,10 @@ import { Dna, MapPin } from "lucide-react"
 import { useState } from "react"
 import { EmptyState } from "@/components/Common/EmptyState"
 import ConsensusHelix from "@/components/Documents/ConsensusHelix"
+import {
+  formatConsensusCounts,
+  resolveConsensusCounts,
+} from "@/components/Documents/consensusCounts"
 import GenomicsTrack from "@/components/Documents/GenomicsTrack"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -40,7 +44,7 @@ const REASON_EXPLANATIONS: Record<string, string> = {
   ref_mismatch: "REF does not match the fetched reference at this position.",
   not_in_region: "Record falls outside the requested region.",
   extends_outside_region:
-    "Record starts inside the region but extends past its edge.",
+    "Record overlaps the region edge but extends past it, so it cannot be applied whole.",
   overlaps_previous:
     "Overlaps an already applied variant — kept the first, deterministic.",
   no_alt_genotype: "No sample carries an ALT allele (all reference/missing).",
@@ -48,7 +52,13 @@ const REASON_EXPLANATIONS: Record<string, string> = {
     "FILTER is not PASS — the variant failed quality filters and was not applied.",
 }
 
-type RunCounts = { records: number; applied: number; skipped: number }
+type RunCounts = {
+  records: number
+  applied: number
+  skipped: number
+  skipped_in_region?: number
+  out_of_region?: number
+}
 
 function runCountsOf(run: {
   runtime_info?: Record<string, unknown> | null
@@ -288,9 +298,11 @@ export default function ConsensusPanel({
               </p>
             ) : null}
             {currentRun.status === "succeeded" && runCountsOf(currentRun) ? (
-              <p className="text-xs text-muted-foreground">
-                {runCountsOf(currentRun)!.applied} applied ·{" "}
-                {runCountsOf(currentRun)!.skipped} skipped of{" "}
+              <p
+                className="text-xs text-muted-foreground"
+                data-testid="consensus-run-counts"
+              >
+                {formatConsensusCounts(runCountsOf(currentRun)!)} of{" "}
                 {runCountsOf(currentRun)!.records} records
               </p>
             ) : null}
@@ -312,28 +324,40 @@ export default function ConsensusPanel({
         <>
           <GenomicsTrack artifact={artifact} />
           <ConsensusHelix artifact={artifact} />
-          <SkippedVariantsPanel artifact={artifact} />
+          <SkippedVariantsPanel key={runId ?? "none"} artifact={artifact} />
         </>
       ) : null}
     </div>
   )
 }
 
+// The skipped list is rendered a page at a time, never unbounded
+// (issue 115): in-region skips are bounded by the region, but an old
+// artifact may still carry a row per out-of-region record.
+const SKIPPED_PAGE_SIZE = 50
+
 function SkippedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
+  const [visibleCount, setVisibleCount] = useState(SKIPPED_PAGE_SIZE)
   if (artifact.skipped.length === 0) {
     return null
   }
+  const counts = resolveConsensusCounts(artifact.counts)
+  const visible = artifact.skipped.slice(0, visibleCount)
+  const remaining = artifact.skipped.length - visible.length
   return (
     <Card data-testid="skipped-variants-panel">
       <CardHeader>
         <CardTitle>Skipped records</CardTitle>
         <CardDescription>
-          Records the consensus did not apply, with the exact machine-readable
-          reason — nothing was silently dropped.
+          In-region records the consensus did not apply, with the exact
+          machine-readable reason — nothing was silently dropped.
+          {counts.hasRegionBreakdown && counts.outOfRegion > 0
+            ? ` ${counts.outOfRegion} record${counts.outOfRegion === 1 ? "" : "s"} outside the region ${counts.outOfRegion === 1 ? "is" : "are"} counted in the totals above, not listed here.`
+            : ""}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
-        {artifact.skipped.map((entry) => (
+        {visible.map((entry) => (
           <div
             key={`${entry.line}-${entry.pos}-${entry.reason}`}
             className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-sm"
@@ -358,6 +382,39 @@ function SkippedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
             </span>
           </div>
         ))}
+        {artifact.skipped.length > SKIPPED_PAGE_SIZE ? (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span
+              className="text-xs text-muted-foreground"
+              data-testid="skipped-showing-count"
+            >
+              Showing {visible.length} of {artifact.skipped.length} skipped
+              records
+            </span>
+            {remaining > 0 ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setVisibleCount((count) => count + SKIPPED_PAGE_SIZE)
+                }
+                data-testid="skipped-show-more"
+              >
+                Show more ({remaining} remaining)
+              </Button>
+            ) : null}
+            {visibleCount > SKIPPED_PAGE_SIZE ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setVisibleCount(SKIPPED_PAGE_SIZE)}
+                data-testid="skipped-show-fewer"
+              >
+                Show fewer
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   )
