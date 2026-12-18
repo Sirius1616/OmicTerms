@@ -43,6 +43,7 @@ The workspace is real end to end: raw upload or public import → extraction →
 - **Honest guardrails** — matrix parse caps (100 samples / 20 000 features), NaN and zero-variance exclusion policies reported in the run summary, and under-sized inputs fail with the *reason*, not a crash
 - **Artifact provenance** — results are content-addressed and sha256-chained (input document sha256 → artifact sha256), downloadable and verifiable client-side; runs execute in-process through the same compare-and-set lifecycle as extraction
 - **Analysis Tools UI** — pick experiment → type → matrix document → groups JSON; live runs table with status polling, top-ranked results table, PCA coordinates, and artifact checksums
+- **Region consensus reconstruction** — apply a VCF's calls (per selected sample, het sites as ALT/IUPAC/masked-N) onto the UCSC reference for a region up to 50 kb, with an aligned reference-vs-consensus diff, applied/skipped tables where every skip carries a machine-readable reason, run history per document, FASTA + provenance-manifest export, and attach-as-finding-evidence; deterministic, content-addressed artifacts ([rule book](docs/consensus-rules.md))
 
 ### Claims & evidence
 
@@ -259,6 +260,7 @@ docs/
 | [`docs/validation-codes.md`](docs/validation-codes.md) | every issue code the validation engine can emit |
 | [`docs/adapters.md`](docs/adapters.md) | tool/format registry semantics, the adapter mapping table, and the public-import execution flow |
 | [`docs/compatibility-rules.md`](docs/compatibility-rules.md) | the deterministic dataset compatibility rule table |
+| [`docs/consensus-rules.md`](docs/consensus-rules.md) | region consensus reconstruction rules, skip reasons, cache, and limits |
 | [`docs/deploy-railway.md`](docs/deploy-railway.md) | full Railway deployment walkthrough |
 | [`docs/contributing.md`](docs/contributing.md) | CI quality gates and how to run them locally |
 | [`docs/design-tokens.md`](docs/design-tokens.md) | frontend design-token reference |

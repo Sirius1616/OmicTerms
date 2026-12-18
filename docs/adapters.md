@@ -132,3 +132,21 @@ Nothing is invented: series metadata is stored verbatim in
 `metadata_json`, the fetched file is data with provenance (not a finding),
 and unit tests run against recorded real-response fixtures (pilot
 GSE100001). The live path is gated behind `OMICTERMS_LIVE_GEO=1`.
+
+## 5. Region consensus reconstruction (Story 68)
+
+Consensus runs execute through the same analysis-run pattern as imports:
+tool `variant-consensus`, adapter `reference:ucsc:v1`, artifact kind
+`consensus_sequence`, no DB migration. The reference sequence comes from the
+UCSC Genome Browser `getData/sequence` API for `hg38`/`hg19` (configured
+host only, validated parameters, 50,000 bp region cap) behind a
+content-addressed cache whose hits are re-verified (coordinates, length,
+sequence sha256) before use, a shared rate limiter, and one transient
+retry. The artifact payload is deterministic — retrieval facts
+(`fetched_at`, `cache_hit`) live in the run's `runtime_info`, never in the
+hashed payload — and every non-applied variant carries a machine-readable
+skip reason. The full rule set (coordinates, sample/het modes, FILTER
+policy, allele/GT validation, skip-reason table, region suggestions,
+chemistry limits, FASTA/manifest export, limitations) is in
+[`docs/consensus-rules.md`](consensus-rules.md). Story 68-E (methylation
+drift overlay) and gene-name region lookup are explicitly deferred.

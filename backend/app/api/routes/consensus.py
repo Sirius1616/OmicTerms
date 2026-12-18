@@ -8,15 +8,18 @@ that are known before the run starts. ``GET
 /documents/{document_id}/consensus/samples`` lists the VCF header sample
 names for the sample picker (issue 117). ``GET
 /documents/{document_id}/consensus/regions`` suggests starting regions
-from the document's own variant positions (issue 118).
+from the document's own variant positions (issue 118). ``GET
+/documents/{document_id}/consensus/runs`` lists the document's past
+consensus runs, newest first, so the panel history survives reload
+(issue 119).
 """
 
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app import crud
 from app.api.deps import CurrentUser, SessionDep
@@ -111,6 +114,20 @@ class ConsensusRegionsPublic(BaseModel):
     suggestions: list[ConsensusRegionSuggestionPublic]
     region_cap_bp: int
     suggestion_padding_bp: int
+
+
+class ConsensusRunsPublic(BaseModel):
+    """One page of a document's consensus run history (issue 119).
+
+    Each run is the full ``AnalysisRunPublic``: status, the stamped
+    parameters (region, genome, sample, het mode, include_filtered),
+    and ``runtime_info`` counts for succeeded runs — everything the
+    panel needs to summarise a past run and reload its artifact.
+    ``count`` is the document's total consensus runs, before paging."""
+
+    document_id: UUID
+    data: list[AnalysisRunPublic]
+    count: int
 
 
 def _declared_assembly(session: Session, document: Document) -> str | None:
@@ -337,3 +354,59 @@ def read_consensus_regions(
     except consensus.ConsensusInputError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return ConsensusRegionsPublic(document_id=document.id, **regions)
+
+
+def _run_belongs_to_document(run: AnalysisRun, document_id: UUID) -> bool:
+    """A consensus run names its input document twice: stamped in the
+    parameters at queue time and in ``input_refs`` with the document
+    sha256. Either stamp identifies the run as this document's (the
+    input_refs check keeps runs queued before the parameter stamp
+    discoverable)."""
+    if (run.parameters or {}).get("document_id") == str(document_id):
+        return True
+    return any(
+        isinstance(ref, dict) and ref.get("document_id") == str(document_id)
+        for ref in run.input_refs or []
+    )
+
+
+@router.get(
+    "/documents/{document_id}/consensus/runs",
+    response_model=ConsensusRunsPublic,
+)
+def list_consensus_runs(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> ConsensusRunsPublic:
+    """The document's past consensus runs, newest first (issue 119).
+
+    History survives reload: every queued/running/succeeded/failed
+    ``variant-consensus`` run for this document, with status, stamped
+    parameters, and runtime counts. Same ownership rule as the other
+    consensus endpoints: another user's document is 404, a
+    non-variants document is 422. The document id lives in JSON
+    parameters/input_refs, so candidates are the project's consensus
+    runs filtered in Python (per-project volumes are small; the
+    variant-dossier history uses the same pattern)."""
+    document = _owned_variants_document(session, current_user, document_id)
+    project = _document_project(session, document)
+    if project is None:
+        raise HTTPException(status_code=500, detail="Document project missing")
+    candidates = session.exec(
+        select(AnalysisRun)
+        .where(
+            col(AnalysisRun.project_id) == project.id,
+            col(AnalysisRun.tool_name) == consensus.TOOL_NAME,
+        )
+        .order_by(col(AnalysisRun.created_at).desc(), col(AnalysisRun.id).desc())
+    ).all()
+    history = [run for run in candidates if _run_belongs_to_document(run, document.id)]
+    page = history[skip : skip + limit]
+    return ConsensusRunsPublic(
+        document_id=document.id,
+        data=[AnalysisRunPublic.model_validate(run) for run in page],
+        count=len(history),
+    )

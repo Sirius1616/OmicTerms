@@ -764,6 +764,37 @@ het sites as the ALT (default), an IUPAC ambiguity code, or masked
 as N. Both are stamped in the run params and artifact payload.`
 } as const;
 
+export const ConsensusRunsPublicSchema = {
+    properties: {
+        document_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Document Id'
+        },
+        data: {
+            items: {
+                '$ref': '#/components/schemas/AnalysisRunPublic'
+            },
+            type: 'array',
+            title: 'Data'
+        },
+        count: {
+            type: 'integer',
+            title: 'Count'
+        }
+    },
+    type: 'object',
+    required: ['document_id', 'data', 'count'],
+    title: 'ConsensusRunsPublic',
+    description: `One page of a document's consensus run history (issue 119).
+
+Each run is the full \`\`AnalysisRunPublic\`\`: status, the stamped
+parameters (region, genome, sample, het mode, include_filtered),
+and \`\`runtime_info\`\` counts for succeeded runs — everything the
+panel needs to summarise a past run and reload its artifact.
+\`\`count\`\` is the document's total consensus runs, before paging.`
+} as const;
+
 export const ConsensusSamplesPublicSchema = {
     properties: {
         document_id: {

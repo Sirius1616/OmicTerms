@@ -210,6 +210,21 @@ export type ConsensusRequest = {
 export type het_mode = 'alt' | 'iupac' | 'mask_n';
 
 /**
+ * One page of a document's consensus run history (issue 119).
+ *
+ * Each run is the full ``AnalysisRunPublic``: status, the stamped
+ * parameters (region, genome, sample, het mode, include_filtered),
+ * and ``runtime_info`` counts for succeeded runs — everything the
+ * panel needs to summarise a past run and reload its artifact.
+ * ``count`` is the document's total consensus runs, before paging.
+ */
+export type ConsensusRunsPublic = {
+    document_id: string;
+    data: Array<AnalysisRunPublic>;
+    count: number;
+};
+
+/**
  * VCF header sample names for the consensus sample picker.
  */
 export type ConsensusSamplesPublic = {
@@ -887,6 +902,14 @@ export type ConsensusReadConsensusRegionsData = {
 };
 
 export type ConsensusReadConsensusRegionsResponse = (ConsensusRegionsPublic);
+
+export type ConsensusListConsensusRunsData = {
+    documentId: string;
+    limit?: number;
+    skip?: number;
+};
+
+export type ConsensusListConsensusRunsResponse = (ConsensusRunsPublic);
 
 export type DocumentsCreateDocumentData = {
     formData: Body_documents_create_document;
