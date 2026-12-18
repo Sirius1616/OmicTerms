@@ -176,7 +176,7 @@ export function GlobalSearch() {
     staleTime: 5000,
   })
 
-  // Findings across all projects (audit #105) — shares the dashboard cache.
+  // Findings across all projects (audit issue 105) — shares the dashboard cache.
   const findingsQuery = useQuery({
     queryKey: ["findings", "all"],
     queryFn: loadAllFindings,

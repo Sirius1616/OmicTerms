@@ -110,7 +110,7 @@ export function DataTypeDot({
 }
 
 /**
- * Latest-validation severity badge (audit #102): an invalid document must
+ * Latest-validation severity badge (audit issue 102): an invalid document must
  * never look identical to a valid one in a list. ``null`` counts mean the
  * document has not been validated yet — shown honestly, not as "valid".
  */

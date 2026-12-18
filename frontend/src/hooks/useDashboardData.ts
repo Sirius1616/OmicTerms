@@ -115,7 +115,7 @@ export function useDashboardData() {
 
   const fixtures = fixturesQuery.data ?? null
 
-  // Real integrity metrics from the fetched records (audit #103) — these
+  // Real integrity metrics from the fetched records (audit issue 103) — these
   // were hardcoded 0/null with "lands in M2" copy while checksums and
   // validation already existed.
   const checksummed = documents.filter((document) => document.sha256).length

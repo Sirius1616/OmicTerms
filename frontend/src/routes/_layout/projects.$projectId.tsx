@@ -64,7 +64,7 @@ function CreateEntityDialog({
     },
     onSuccess: async () => {
       // Await the refetch so the new experiment/sample is visible when the
-      // dialog closes, not only after a manual reload (audit #106).
+      // dialog closes, not only after a manual reload (audit issue 106).
       await queryClient.invalidateQueries({ queryKey: ["project-tree"] })
       await queryClient.invalidateQueries({ queryKey: ["hierarchy"] })
       await queryClient.invalidateQueries({ queryKey: ["projectsTree"] })

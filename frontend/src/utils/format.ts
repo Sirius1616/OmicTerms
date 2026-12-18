@@ -1,7 +1,7 @@
 /**
  * Parse a server timestamp. The API emits naive UTC datetimes (no offset);
  * `new Date(...)` would read those as local time and render them hours in
- * the future (audit #106). Treat offset-less strings as UTC.
+ * the future (audit issue 106). Treat offset-less strings as UTC.
  */
 export function parseServerDate(dateString: string): Date {
   const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(dateString.trim())

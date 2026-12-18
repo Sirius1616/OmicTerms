@@ -3,7 +3,7 @@
  *
  * The generated client throws ApiError whose `message` is generic
  * ("Something went wrong") while the actionable backend `detail` sits in
- * `error.body.detail` (audit #104: publish refusals showed only
+ * `error.body.detail` (audit issue 104: publish refusals showed only
  * "ApiError: Something went wrong"). FastAPI validation errors carry an
  * array of {msg} entries; rule errors carry a plain string.
  */

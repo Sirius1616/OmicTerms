@@ -27,7 +27,7 @@ const UUID_RE =
 function labelFor(segment: string, previous?: string): string {
   if (UUID_RE.test(segment)) {
     // Detail pages show the record name in their own heading; the crumb
-    // names the kind of record instead of a title-cased UUID (audit #106).
+    // names the kind of record instead of a title-cased UUID (audit issue 106).
     const kind: Record<string, string> = {
       projects: "Project",
       documents: "Document",

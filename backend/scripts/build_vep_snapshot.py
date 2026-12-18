@@ -23,13 +23,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import sys
+import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.error import URLError
 from urllib.request import Request, urlopen
-
-import json
 
 BATCH = 100
 ENDPOINT = "https://rest.ensembl.org/vep/homo_sapiens/region"
@@ -60,9 +59,9 @@ def _annotate_batch(batch: list[tuple[str, int, str, str]]) -> list[dict]:
         method="POST",
     )
     try:
-        with urlopen(request, timeout=120) as response:  # noqa: S310 - fixed host
+        with urlopen(request, timeout=120) as response:  # fixed Ensembl host
             return json.loads(response.read().decode("utf-8"))
-    except Exception:
+    except (URLError, OSError, ValueError):
         if len(batch) == 1:
             # one unannotatable variant (VEP rejects it) — skip honestly
             return []
@@ -96,7 +95,6 @@ def main() -> int:
             allele = entry.get("allele_string") or ""
             placed = entry.get("seq_region_name"), entry.get("start")
             # allele_string is "REF/ALT"; the input order matches our request
-            id_string = entry.get("id") or ""
             parts = allele.split("/")
             if len(parts) != 2:
                 continue
