@@ -47,6 +47,7 @@ from app.models import (
     DataType,
     Document,
 )
+from app.tabular import sniff_delimiter
 
 MAX_SAMPLES = 100
 MAX_FEATURES = 20_000
@@ -83,14 +84,15 @@ def parse_matrix_for_analysis(text: str) -> ParsedMatrix:
     """Parse a tabular matrix with analysis-grade caps (beyond the
     extraction preview's 30-column cap)."""
     rows: list[list[str]] = []
-    reader = csv.reader(io.StringIO(text), delimiter="\t")
+    reader = csv.reader(io.StringIO(text), delimiter=sniff_delimiter(text))
     for row in reader:
         if row:
             rows.append(row)
     if len(rows) < 2:
         raise AnalysisInputError(
             "Matrix needs a header row plus at least one data row — "
-            "this file has none, or it is not a tab-separated matrix."
+            "this file has none, or it is not a delimited matrix "
+            "(tab, comma, or semicolon)."
         )
     header = [cell.strip() for cell in rows[0]]
     if len(header) < 3 or not header[1:]:

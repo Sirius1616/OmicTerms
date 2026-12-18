@@ -82,7 +82,9 @@ export function CreateFindingDialog({
     queryFn: () => RunsService.listProjectRuns({ projectId, limit: 100 }),
     enabled: open && Boolean(projectId),
   })
-  const projectRuns = runs?.data ?? []
+  const projectRuns = (runs?.data ?? []).filter(
+    (run) => run.status === "succeeded",
+  )
 
   const reset = () => {
     setTitle("")
@@ -316,7 +318,7 @@ export function CreateFindingDialog({
                   </p>
                   {projectRuns.length === 0 ? (
                     <p className="px-1 text-xs text-muted-foreground">
-                      No recorded runs in this project yet.
+                      No succeeded runs in this project yet.
                     </p>
                   ) : null}
                   {projectRuns.map((run) => (

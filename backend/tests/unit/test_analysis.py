@@ -200,3 +200,56 @@ def test_feature_cap_is_enforced():
 def test_numpy_import_is_real_and_used():
     # Guard: the computation path must use the declared dependency.
     assert np.linalg.svd is not None
+
+
+#  ----------  Delimiter sniffing (audit 2026-12-18, issue #101)  ----------
+#
+# Regression: validation sniffed comma vs tab but the analysis parser
+# hardcoded tab, so a CSV matrix validation accepted failed DE and PCA
+# with "found 1 column(s) in the header". The planted matrix below is the
+# audit file shape: TP53/EGFR/FOXP3/IL6 up in treatment, housekeeping flat.
+
+_AUDIT_HEADER = [
+    "gene",
+    "control_1",
+    "control_2",
+    "control_3",
+    "treatment_1",
+    "treatment_2",
+    "treatment_3",
+]
+_AUDIT_ROWS = [
+    ["TP53", "10.2", "10.5", "9.8", "20.1", "21.3", "19.7"],
+    ["BRCA1", "15.0", "14.6", "15.4", "15.2", "14.9", "15.1"],
+    ["EGFR", "5.1", "5.4", "4.9", "12.8", "13.2", "12.5"],
+    ["MYC", "8.0", "8.3", "7.7", "7.9", "8.1", "8.2"],
+    ["GAPDH", "100.0", "102.0", "98.0", "101.0", "99.0", "100.5"],
+    ["ACTB", "90.0", "91.0", "89.0", "90.5", "89.5", "90.2"],
+    ["FOXP3", "2.1", "2.3", "1.9", "6.4", "6.8", "6.1"],
+    ["IL6", "3.0", "3.2", "2.8", "9.5", "10.1", "9.2"],
+]
+_AUDIT_GROUPS = {
+    "control": ["control_1", "control_2", "control_3"],
+    "treatment": ["treatment_1", "treatment_2", "treatment_3"],
+}
+
+
+def _delimited(delimiter: str) -> str:
+    lines = [delimiter.join(_AUDIT_HEADER)]
+    lines += [delimiter.join(row) for row in _AUDIT_ROWS]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("delimiter", [",", "\t", ";"])
+def test_de_and_pca_parse_csv_tsv_and_semicolon(delimiter):
+    parsed = parse_matrix_for_analysis(_delimited(delimiter))
+    assert parsed.header == _AUDIT_HEADER[1:]
+    assert parsed.features == [row[0] for row in _AUDIT_ROWS]
+
+    result = run_differential_expression(parsed, _AUDIT_GROUPS)
+    top_four = {row["feature"] for row in result["results"][:4]}
+    assert top_four == {"TP53", "EGFR", "FOXP3", "IL6"}
+
+    pca = run_pca(parsed, _AUDIT_GROUPS)
+    assert len(pca["coordinates"]) == len(_AUDIT_HEADER) - 1
+    assert sum(pca["explained_variance_ratio"]) <= 1.0 + 1e-9
