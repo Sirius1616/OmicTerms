@@ -11,6 +11,7 @@ import {
 } from "@/components/Findings/chips"
 import { Button } from "@/components/ui/button"
 import { useAllFindings } from "@/hooks/useFindings"
+import { parseServerDate } from "@/utils/format"
 
 export const Route = createFileRoute("/_layout/findings/")({
   component: FindingsList,
@@ -119,7 +120,7 @@ function FindingsList() {
                 <span>{projectName}</span>
                 <span>
                   updated{" "}
-                  {new Date(finding.updated_at).toLocaleDateString(undefined, {
+                  {parseServerDate(finding.updated_at).toLocaleDateString(undefined, {
                     year: "numeric",
                     month: "short",
                     day: "numeric",

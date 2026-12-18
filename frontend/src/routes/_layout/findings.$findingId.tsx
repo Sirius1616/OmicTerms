@@ -50,6 +50,7 @@ import { findingsApi } from "@/services/findings"
 import { hierarchyApi } from "@/services/hierarchy"
 import { provenanceApi } from "@/services/provenance"
 import { apiErrorMessage } from "@/utils/errors"
+import { parseServerDate } from "@/utils/format"
 
 export const Route = createFileRoute("/_layout/findings/$findingId")({
   component: FindingDetail,
@@ -288,7 +289,7 @@ function FindingDetail() {
             />
             <span className="text-[11px] text-muted-foreground">
               v{finding.version} · updated{" "}
-              {new Date(finding.updated_at).toLocaleDateString(undefined, {
+              {parseServerDate(finding.updated_at).toLocaleDateString(undefined, {
                 year: "numeric",
                 month: "short",
                 day: "numeric",
@@ -443,7 +444,7 @@ function FindingDetail() {
                       {findingActivityText(event)}
                     </span>
                     <span className="ml-2 text-muted-foreground">
-                      {new Date(event.occurred_at).toLocaleString(undefined, {
+                      {parseServerDate(event.occurred_at).toLocaleString(undefined, {
                         month: "short",
                         day: "numeric",
                         hour: "2-digit",
@@ -474,7 +475,7 @@ function FindingDetail() {
                       {entry.title}
                     </span>
                     <span className="ml-2 text-muted-foreground">
-                      ({new Date(entry.recorded_at).toLocaleDateString()})
+                      ({parseServerDate(entry.recorded_at).toLocaleDateString()})
                     </span>
                   </li>
                 ))}

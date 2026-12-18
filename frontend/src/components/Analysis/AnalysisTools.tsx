@@ -35,6 +35,7 @@ import {
   type DeArtifact,
   type PcaArtifact,
 } from "@/services/analysis"
+import { parseServerDate } from "@/utils/format"
 
 const STATUS_VARIANTS: Record<
   string,
@@ -366,7 +367,7 @@ function RunsPanel({
                 </TableCell>
                 <TableCell className="text-sm text-muted-foreground">
                   {run.started_at
-                    ? new Date(run.started_at).toLocaleString()
+                    ? parseServerDate(run.started_at).toLocaleString()
                     : "—"}
                 </TableCell>
                 <TableCell className="max-w-sm text-sm text-muted-foreground">

@@ -27,6 +27,7 @@ import useCustomToast from "@/hooks/useCustomToast"
 import { cn } from "@/lib/utils"
 import { validationCodeDocUrl, validationsApi } from "@/services/validations"
 import { handleError } from "@/utils"
+import { parseServerDate } from "@/utils/format"
 
 const SEVERITY_ORDER: ValidationSeverity[] = [
   "error",
@@ -149,7 +150,7 @@ function IssueGroups({ issues }: { issues: ValidationIssuePublic[] }) {
 
 function runLabel(run: ValidationRunPublic, index: number, total: number) {
   const counts = runCounts(run)
-  const time = new Date(run.started_at).toLocaleString()
+  const time = parseServerDate(run.started_at).toLocaleString()
   const parts: string[] = []
   if (counts.error) parts.push(`${counts.error} errors`)
   if (counts.warning) parts.push(`${counts.warning} warnings`)
@@ -162,9 +163,9 @@ function runLabel(run: ValidationRunPublic, index: number, total: number) {
 }
 
 function formatRunTime(run: ValidationRunPublic): string {
-  const started = new Date(run.started_at).getTime()
+  const started = parseServerDate(run.started_at).getTime()
   const finished = run.finished_at
-    ? new Date(run.finished_at).getTime()
+    ? parseServerDate(run.finished_at).getTime()
     : started
   const seconds = Math.max(0, (finished - started) / 1000)
   return seconds < 1 ? "<1 s" : `${seconds.toFixed(1)} s`
@@ -360,7 +361,7 @@ export function CrossValidationBanner({ documentId }: { documentId: string }) {
       )}
       <span className="text-xs text-muted-foreground">
         Latest experiment-level run ·{" "}
-        {new Date(latest.started_at).toLocaleString()}
+        {parseServerDate(latest.started_at).toLocaleString()}
       </span>
     </div>
   )

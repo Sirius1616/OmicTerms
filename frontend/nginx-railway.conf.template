@@ -22,6 +22,21 @@ server {
     proxy_read_timeout 300s;
   }
 
+  # Cache policy (issue 108): the entry document must never be heuristically
+  # cached — a stale index.html pins browsers to a pre-deploy bundle
+  # (old footer version, missing validation) while other pages look new.
+  # Hashed assets are immutable and can be cached forever.
+  location = /index.html {
+    root /usr/share/nginx/html;
+    add_header Cache-Control "no-cache";
+  }
+
+  location /assets/ {
+    root /usr/share/nginx/html;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    try_files $uri =404;
+  }
+
   location / {
     root /usr/share/nginx/html;
     index index.html index.htm;
