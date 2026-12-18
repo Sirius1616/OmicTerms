@@ -15,6 +15,10 @@ Policies (deliberate, documented):
   sample carries any non-zero allele; an all-reference/missing genotype is
   skipped with ``no_alt_genotype``. Without genotype columns the file is
   treated as sites-only and the ALT applies.
+- **FILTER honesty**: records whose FILTER is neither ``PASS`` nor ``.``
+  (the VCF convention for "no filters applied", treated as unfiltered) are
+  skipped with ``filter_not_pass`` unless the caller explicitly opts in with
+  ``include_filtered=True``; the choice is stamped in the run params.
 - **One ALT at a time**: multi-allelic records and symbolic/structural
   alleles are skipped with explicit reasons — the consensus never guesses.
 - **REF honesty**: a record whose REF does not match the fetched reference
@@ -28,6 +32,7 @@ Policies (deliberate, documented):
 from __future__ import annotations
 
 import gzip
+import math
 import re
 import uuid
 from dataclasses import dataclass
@@ -72,6 +77,15 @@ class VariantRecord:
     has_gt: bool
     carries_alt: bool  # union GT: any sample carries any non-zero allele
     line_number: int
+    variant_id: str | None = None  # ID column; "." (missing) becomes None
+    qual: float | None = None  # QUAL column; "." (missing) becomes None
+    filter_status: str = "."  # FILTER column as written ("." = unfiltered)
+    gt: tuple[str, ...] = ()  # per-sample GT strings, in sample order
+
+    @property
+    def passes_filter(self) -> bool:
+        """PASS, or "." (no filters applied — unfiltered by VCF convention)."""
+        return self.filter_status in ("PASS", ".")
 
 
 def normalize_chrom(chrom: str) -> str:
@@ -217,6 +231,41 @@ def _union_gt(format_field: str, sample_values: list[str]) -> tuple[bool, bool]:
     return True, False
 
 
+def _gt_strings(format_field: str, sample_values: list[str]) -> tuple[str, ...]:
+    """Per-sample GT strings for the payload, in sample order.
+
+    A sample too short to carry the GT field reports "." (missing) rather
+    than being dropped, so positions stay aligned with the sample columns.
+    Union/carries semantics stay in ``_union_gt``.
+    """
+    keys = format_field.split(":")
+    if "GT" not in keys:
+        return ()
+    gt_index = keys.index("GT")
+    genotypes = []
+    for value in sample_values:
+        parts = value.split(":")
+        genotypes.append(parts[gt_index] if len(parts) > gt_index else ".")
+    return tuple(genotypes)
+
+
+def _parse_qual(raw: str, line_number: int) -> float | None:
+    """QUAL column: "." (or absent/empty) is missing -> None."""
+    if raw in ("", "."):
+        return None
+    try:
+        qual = float(raw)
+    except ValueError as exc:
+        raise ConsensusInputError(
+            f"Malformed VCF record at line {line_number}: QUAL is not a number."
+        ) from exc
+    if not math.isfinite(qual):
+        raise ConsensusInputError(
+            f"Malformed VCF record at line {line_number}: QUAL is not finite."
+        )
+    return qual
+
+
 def parse_vcf_records(text: str) -> tuple[list[VariantRecord], dict[str, int]]:
     """Parse VCF data lines into consensus-applicable records.
 
@@ -252,9 +301,12 @@ def parse_vcf_records(text: str) -> tuple[list[VariantRecord], dict[str, int]]:
                 f"Malformed VCF record at line {line_number}: POS is not an "
                 "integer."
             ) from exc
+        variant_id = parts[2] if parts[2] not in ("", ".") else None
         ref = parts[3].upper()
         alt_field = parts[4].upper()
         alts = alt_field.split(",")
+        qual = _parse_qual(parts[5] if len(parts) > 5 else ".", line_number)
+        filter_status = parts[6] if len(parts) > 6 and parts[6] else "."
         format_field = parts[8] if len(parts) > 8 else ""
         samples = parts[9:] if len(parts) > 9 else []
         has_gt, carries_alt = _union_gt(format_field, samples)
@@ -268,6 +320,10 @@ def parse_vcf_records(text: str) -> tuple[list[VariantRecord], dict[str, int]]:
                 has_gt=has_gt,
                 carries_alt=carries_alt,
                 line_number=line_number,
+                variant_id=variant_id,
+                qual=qual,
+                filter_status=filter_status,
+                gt=_gt_strings(format_field, samples),
             )
         )
     contig_lengths = _declared_contig_lengths(text)
@@ -280,28 +336,36 @@ def classify_and_apply(
     region_end0: int,
     records: list[VariantRecord],
     region_chrom: str,
+    *,
+    include_filtered: bool = False,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     """Apply the region's records onto ``reference`` deterministically.
 
     Returns (consensus_sequence, applied, skipped). Records are processed in
     ascending POS order; each carries one machine-readable skip reason or is
-    applied once.
+    applied once. Non-PASS records (FILTER neither "PASS" nor ".") are
+    skipped with ``filter_not_pass`` unless ``include_filtered`` is set.
+    Applied and skipped entries both carry id/qual/filter/gt as parsed.
     """
     region_contig = normalize_chrom(region_chrom)
     in_region: list[VariantRecord] = []
     skipped: list[dict[str, Any]] = []
 
+    def entry(record: VariantRecord) -> dict[str, Any]:
+        return {
+            "chrom": record.chrom,
+            "pos": record.pos,
+            "id": record.variant_id,
+            "ref": record.ref,
+            "alt": record.alt,
+            "qual": record.qual,
+            "filter": record.filter_status,
+            "gt": list(record.gt),
+            "line": record.line_number,
+        }
+
     def skip(record: VariantRecord, reason: str) -> None:
-        skipped.append(
-            {
-                "chrom": record.chrom,
-                "pos": record.pos,
-                "ref": record.ref,
-                "alt": record.alt,
-                "reason": reason,
-                "line": record.line_number,
-            }
-        )
+        skipped.append({**entry(record), "reason": reason})
 
     for record in sorted(
         records, key=lambda r: (r.pos, r.ref, r.alt, r.line_number)
@@ -324,6 +388,9 @@ def classify_and_apply(
             continue
         if (record.pos - 1) < region_start0 or record_end0 > region_end0:
             skip(record, "extends_outside_region")
+            continue
+        if not include_filtered and not record.passes_filter:
+            skip(record, "filter_not_pass")
             continue
         if record.has_gt and not record.carries_alt:
             skip(record, "no_alt_genotype")
@@ -355,15 +422,7 @@ def classify_and_apply(
         parts.append(record.alt)
         cursor = offset + len(record.ref)
         prev_end0 = record_end0
-        applied.append(
-            {
-                "chrom": record.chrom,
-                "pos": record.pos,
-                "ref": record.ref,
-                "alt": record.alt,
-                "line": record.line_number,
-            }
-        )
+        applied.append(entry(record))
     parts.append(reference_upper[cursor:])
     return "".join(parts), applied, skipped
 
@@ -409,6 +468,7 @@ def build_consensus_payload(
     start: int,
     end: int,
     genome: str | None,
+    include_filtered: bool = False,
 ) -> dict[str, Any]:
     """Compute the full consensus payload for one region (no run lifecycle)."""
     validate_region(chrom, start, end)
@@ -426,7 +486,12 @@ def build_consensus_payload(
         resolved_genome, chrom, start0, end0
     )
     consensus, applied, skipped = classify_and_apply(
-        reference.sequence, start0, end0, records, chrom
+        reference.sequence,
+        start0,
+        end0,
+        records,
+        chrom,
+        include_filtered=include_filtered,
     )
 
     from app.services import chemistry
@@ -448,6 +513,7 @@ def build_consensus_payload(
             "assembly_declared": assembly_declared,
             "document_id": str(document.id),
             "phasing": "none (union GT — any ALT applies)",
+            "include_filtered": include_filtered,
         },
         "reference": {
             "genome": reference.genome,
@@ -481,6 +547,7 @@ def execute_consensus(
     start: int,
     end: int,
     genome: str | None,
+    include_filtered: bool = False,
 ) -> AnalysisRun:
     """Run the computation for one queued consensus run: CAS to running,
     compute, store the artifact content-addressed, CAS to succeeded/failed."""
@@ -490,7 +557,13 @@ def execute_consensus(
         return run
     try:
         payload = build_consensus_payload(
-            session, document, chrom=chrom, start=start, end=end, genome=genome
+            session,
+            document,
+            chrom=chrom,
+            start=start,
+            end=end,
+            genome=genome,
+            include_filtered=include_filtered,
         )
         artifact_id = uuid.uuid4()
         _path, digest, file_url, size = artifacts.store_artifact(

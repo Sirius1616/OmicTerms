@@ -32,12 +32,15 @@ router = APIRouter(tags=["consensus"])
 
 class ConsensusRequest(BaseModel):
     """One region to reconstruct. ``start``/``end`` are 1-based inclusive;
-    ``genome`` is optional when the document declares its assembly."""
+    ``genome`` is optional when the document declares its assembly.
+    ``include_filtered`` opts in to applying non-PASS records (FILTER
+    neither "PASS" nor "."); default off, stamped in the run params."""
 
     chrom: str = Field(max_length=16)
     start: int = Field(ge=1)
     end: int = Field(ge=1)
     genome: str | None = Field(default=None, max_length=8)
+    include_filtered: bool = False
 
 
 def _declared_assembly(session: Session, document: Document) -> str | None:
@@ -88,6 +91,7 @@ def _execute_queued_consensus(
     start: int,
     end: int,
     genome: str | None,
+    include_filtered: bool = False,
 ) -> None:
     """Background execution with a fresh session (runs after the request
     commits). Mirrors the analysis-run executor."""
@@ -106,6 +110,7 @@ def _execute_queued_consensus(
             start=start,
             end=end,
             genome=genome,
+            include_filtered=include_filtered,
         )
 
 
@@ -148,6 +153,7 @@ def create_consensus_run(
             "start": start,
             "end": end,
             "genome": genome,
+            "include_filtered": request_in.include_filtered,
             "document_id": str(document.id),
         },
         config_hash=None,
@@ -168,5 +174,6 @@ def create_consensus_run(
         start,
         end,
         genome,
+        request_in.include_filtered,
     )
     return AnalysisRunPublic.model_validate(run)
