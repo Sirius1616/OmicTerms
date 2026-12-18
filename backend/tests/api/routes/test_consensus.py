@@ -168,6 +168,17 @@ def _queue_consensus(client, headers, document_id: str, body: dict) -> dict:
     return fetched.json()
 
 
+def _artifact_payload(client, headers, run_id: str) -> tuple[dict, dict]:
+    """(artifact row, parsed payload) for a succeeded run's one artifact."""
+    response = client.get(f"/api/v1/runs/{run_id}/artifacts", headers=headers)
+    assert response.status_code == 200, response.text
+    artifacts = response.json()["data"]
+    assert [artifact["kind"] for artifact in artifacts] == ["consensus_sequence"]
+    payload_response = client.get(artifacts[0]["file_url"], headers=headers)
+    assert payload_response.status_code == 200
+    return artifacts[0], payload_response.json()
+
+
 def test_consensus_run_succeeds_end_to_end(
     upload_env, ucsc_mock, client, session
 ):
@@ -213,8 +224,24 @@ def test_consensus_run_succeeds_end_to_end(
     assert payload["consensus_sequence"] == expected
     assert payload["reference_sequence"] == REFERENCE_30BP
     assert payload["reference"]["genome"] == "hg38"
-    assert payload["reference"]["cache_hit"] is False
     assert len(payload["reference"]["response_sha256"]) == 64
+    # Issue 116 determinism: run-specific retrieval facts stay out of the
+    # hashed payload; they live in runtime_info instead.
+    assert "cache_hit" not in payload["reference"]
+    assert "fetched_at" not in payload["reference"]
+    assert run["runtime_info"]["reference"]["cache_hit"] is False
+    assert run["runtime_info"]["reference"]["fetched_at"]
+    # Sequence hashes in the payload verify against the sequences.
+    assert payload["consensus_sequence_sha256"] == hashlib.sha256(
+        expected.encode("utf-8")
+    ).hexdigest()
+    assert payload["reference_sequence_sha256"] == hashlib.sha256(
+        REFERENCE_30BP.encode("utf-8")
+    ).hexdigest()
+    assert (
+        payload["reference"]["sequence_sha256"]
+        == payload["reference_sequence_sha256"]
+    )
     # Story 68-D: chemistry summary stamped onto the artifact
     chem = payload["chemistry"]
     assert chem["gc_percent"] == pytest.approx(
@@ -269,8 +296,23 @@ def test_consensus_second_run_uses_reference_cache(
     assert second["status"] == "succeeded"
     assert first["runtime_info"]["reference"]["cache_hit"] is False
     assert second["runtime_info"]["reference"]["cache_hit"] is True
+    assert first["runtime_info"]["reference"]["fetched_at"]
+    assert second["runtime_info"]["reference"]["fetched_at"]
     # Exactly one reference fetch for two runs: the second came from cache.
     assert len(ucsc_mock) == 1
+    # Issue 116: identical inputs differing only in cache state produce a
+    # byte-identical payload and therefore the same content hash.
+    first_artifact, first_payload = _artifact_payload(
+        client, owner, first["id"]
+    )
+    second_artifact, second_payload = _artifact_payload(
+        client, owner, second["id"]
+    )
+    assert first_payload == second_payload
+    assert first_artifact["sha256"] == second_artifact["sha256"]
+    assert first_payload["consensus_sequence_sha256"] == hashlib.sha256(
+        first_payload["consensus_sequence"].encode("utf-8")
+    ).hexdigest()
     cache_dir = Path(upload_env / "refs")
     cached = list(cache_dir.glob("*.json"))
     assert len(cached) == 1

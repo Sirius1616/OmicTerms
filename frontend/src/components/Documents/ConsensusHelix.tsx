@@ -8,7 +8,6 @@ import {
   helixStrandPath,
   helixStrandX,
 } from "@/components/Common/HelixPrimitives"
-import ChemistrySummary from "@/components/Documents/ChemistrySummary"
 import { consensusMarkerOffsets } from "@/components/Documents/consensusOffsets"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -190,10 +189,6 @@ export default function ConsensusHelix({
             ? " Highlighted rungs mark applied variants."
             : ""}
         </p>
-        <ChemistrySummary
-          chemistry={artifact.chemistry}
-          testId="helix-chemistry"
-        />
       </CardContent>
     </Card>
   )

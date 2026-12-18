@@ -60,6 +60,13 @@ export default function GenomicsTrack({
     [artifact.applied, regionStart, view],
   )
 
+  // Provenance hash for the reference sequence; older artifacts only
+  // carry the raw-response hash.
+  const referenceSha256 =
+    artifact.reference_sequence_sha256 ??
+    artifact.reference.sequence_sha256 ??
+    artifact.reference.response_sha256
+
   const pageCount = Math.max(1, Math.ceil(sequence.length / BASES_PER_PAGE))
   const safePage = Math.min(pageIndex, pageCount - 1)
   const pageStart = safePage * BASES_PER_PAGE
@@ -122,6 +129,23 @@ export default function GenomicsTrack({
             <Badge variant="outline">reference from cache</Badge>
           ) : null}
         </div>
+
+        <p
+          className="font-mono text-[10px] break-all text-muted-foreground"
+          data-testid="consensus-provenance"
+        >
+          source {artifact.reference.source} · {artifact.reference.accession}
+          {" · reference sha256 "}
+          <span title={referenceSha256}>{referenceSha256.slice(0, 12)}…</span>
+          {artifact.consensus_sequence_sha256 ? (
+            <>
+              {" · consensus sha256 "}
+              <span title={artifact.consensus_sequence_sha256}>
+                {artifact.consensus_sequence_sha256.slice(0, 12)}…
+              </span>
+            </>
+          ) : null}
+        </p>
 
         {pageSequence.length === 0 ? (
           <EmptyState
