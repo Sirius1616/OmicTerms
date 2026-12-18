@@ -6,7 +6,9 @@ executor, `AnalysisRun` lifecycle, content-addressed artifact). Request-time
 validation fails fast with 422 for region/format/assembly/sample problems
 that are known before the run starts. ``GET
 /documents/{document_id}/consensus/samples`` lists the VCF header sample
-names for the sample picker (issue 117).
+names for the sample picker (issue 117). ``GET
+/documents/{document_id}/consensus/regions`` suggests starting regions
+from the document's own variant positions (issue 118).
 """
 
 from typing import Literal
@@ -61,6 +63,54 @@ class ConsensusSamplesPublic(BaseModel):
     samples: list[str]
     sites_only: bool
     default_sample: str | None
+
+
+class ConsensusContigPublic(BaseModel):
+    """One contig present in the document, with its variant count."""
+
+    chrom: str
+    variant_count: int
+    first_pos: int
+    last_pos: int
+
+
+class ConsensusFirstVariantPublic(BaseModel):
+    """The first variant record in file order."""
+
+    chrom: str
+    pos: int
+
+
+class ConsensusRegionSuggestionPublic(BaseModel):
+    """One suggested starting region (1-based inclusive, within the
+    per-run region cap). ``kind`` is ``densest_cluster``,
+    ``variant_span``, or ``variant_span_capped``; ``variant_count`` is
+    how many of the contig's variants fall inside the region."""
+
+    chrom: str
+    start: int
+    end: int
+    kind: Literal["densest_cluster", "variant_span", "variant_span_capped"]
+    variant_count: int
+    reason: str
+
+
+class ConsensusRegionsPublic(BaseModel):
+    """Variant-aware region suggestions for one document (issue 118).
+
+    ``suggestions[0]`` is the primary suggestion (densest cluster on
+    the main contig) the panel prefills; an empty ``suggestions`` with
+    ``total_variants`` 0 means the document has no variant records.
+    Gene-name lookup is deferred (no bundled annotation source)."""
+
+    document_id: UUID
+    total_variants: int
+    contigs: list[ConsensusContigPublic]
+    contigs_truncated: bool
+    first_variant: ConsensusFirstVariantPublic | None
+    suggestions: list[ConsensusRegionSuggestionPublic]
+    region_cap_bp: int
+    suggestion_padding_bp: int
 
 
 def _declared_assembly(session: Session, document: Document) -> str | None:
@@ -218,6 +268,23 @@ def create_consensus_run(
     return AnalysisRunPublic.model_validate(run)
 
 
+def _owned_variants_document(
+    session: Session, current_user: CurrentUser, document_id: UUID
+) -> Document:
+    """The caller's variants document, or the consensus endpoints'
+    shared refusals: another user's document is indistinguishable
+    from a missing one (404); a non-variants document is 422."""
+    document = session.get(Document, document_id)
+    if not document or not crud.get_doc_owned_by(session, current_user.id, document):
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document.data_type != DataType.variants:
+        raise HTTPException(
+            status_code=422,
+            detail="Consensus runs on variant documents only",
+        )
+    return document
+
+
 @router.get(
     "/documents/{document_id}/consensus/samples",
     response_model=ConsensusSamplesPublic,
@@ -232,14 +299,7 @@ def read_consensus_samples(
     Same ownership rule as the consensus run endpoint: another user's
     document is indistinguishable from a missing one (404). A sites-only
     VCF returns an empty list with ``sites_only`` true."""
-    document = session.get(Document, document_id)
-    if not document or not crud.get_doc_owned_by(session, current_user.id, document):
-        raise HTTPException(status_code=404, detail="Document not found")
-    if document.data_type != DataType.variants:
-        raise HTTPException(
-            status_code=422,
-            detail="Consensus runs on variant documents only",
-        )
+    document = _owned_variants_document(session, current_user, document_id)
     try:
         samples = consensus.document_sample_names(document)
     except consensus.ConsensusInputError as error:
@@ -250,3 +310,30 @@ def read_consensus_samples(
         sites_only=not samples,
         default_sample=samples[0] if samples else None,
     )
+
+
+@router.get(
+    "/documents/{document_id}/consensus/regions",
+    response_model=ConsensusRegionsPublic,
+)
+def read_consensus_regions(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+) -> ConsensusRegionsPublic:
+    """Suggest starting regions from the document's variants (issue 118).
+
+    Contigs present with variant counts, the first variant, and
+    deterministic suggested regions (densest cluster on the main
+    contig first) so the panel prefills from the document instead of
+    chr1:1-1000. Same ownership rule as the consensus run endpoint:
+    another user's document is 404. A document with no variant
+    records returns zero counts and no suggestions."""
+    document = _owned_variants_document(session, current_user, document_id)
+    try:
+        regions = consensus.document_variant_regions(
+            document, _declared_assembly(session, document)
+        )
+    except consensus.ConsensusInputError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return ConsensusRegionsPublic(document_id=document.id, **regions)

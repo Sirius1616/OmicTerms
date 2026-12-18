@@ -558,6 +558,144 @@ export const CompatibilityReportsPublicSchema = {
     title: 'CompatibilityReportsPublic'
 } as const;
 
+export const ConsensusContigPublicSchema = {
+    properties: {
+        chrom: {
+            type: 'string',
+            title: 'Chrom'
+        },
+        variant_count: {
+            type: 'integer',
+            title: 'Variant Count'
+        },
+        first_pos: {
+            type: 'integer',
+            title: 'First Pos'
+        },
+        last_pos: {
+            type: 'integer',
+            title: 'Last Pos'
+        }
+    },
+    type: 'object',
+    required: ['chrom', 'variant_count', 'first_pos', 'last_pos'],
+    title: 'ConsensusContigPublic',
+    description: 'One contig present in the document, with its variant count.'
+} as const;
+
+export const ConsensusFirstVariantPublicSchema = {
+    properties: {
+        chrom: {
+            type: 'string',
+            title: 'Chrom'
+        },
+        pos: {
+            type: 'integer',
+            title: 'Pos'
+        }
+    },
+    type: 'object',
+    required: ['chrom', 'pos'],
+    title: 'ConsensusFirstVariantPublic',
+    description: 'The first variant record in file order.'
+} as const;
+
+export const ConsensusRegionSuggestionPublicSchema = {
+    properties: {
+        chrom: {
+            type: 'string',
+            title: 'Chrom'
+        },
+        start: {
+            type: 'integer',
+            title: 'Start'
+        },
+        end: {
+            type: 'integer',
+            title: 'End'
+        },
+        kind: {
+            type: 'string',
+            enum: ['densest_cluster', 'variant_span', 'variant_span_capped'],
+            title: 'Kind'
+        },
+        variant_count: {
+            type: 'integer',
+            title: 'Variant Count'
+        },
+        reason: {
+            type: 'string',
+            title: 'Reason'
+        }
+    },
+    type: 'object',
+    required: ['chrom', 'start', 'end', 'kind', 'variant_count', 'reason'],
+    title: 'ConsensusRegionSuggestionPublic',
+    description: `One suggested starting region (1-based inclusive, within the
+per-run region cap). \`\`kind\`\` is \`\`densest_cluster\`\`,
+\`\`variant_span\`\`, or \`\`variant_span_capped\`\`; \`\`variant_count\`\` is
+how many of the contig's variants fall inside the region.`
+} as const;
+
+export const ConsensusRegionsPublicSchema = {
+    properties: {
+        document_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Document Id'
+        },
+        total_variants: {
+            type: 'integer',
+            title: 'Total Variants'
+        },
+        contigs: {
+            items: {
+                '$ref': '#/components/schemas/ConsensusContigPublic'
+            },
+            type: 'array',
+            title: 'Contigs'
+        },
+        contigs_truncated: {
+            type: 'boolean',
+            title: 'Contigs Truncated'
+        },
+        first_variant: {
+            anyOf: [
+                {
+                    '$ref': '#/components/schemas/ConsensusFirstVariantPublic'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        suggestions: {
+            items: {
+                '$ref': '#/components/schemas/ConsensusRegionSuggestionPublic'
+            },
+            type: 'array',
+            title: 'Suggestions'
+        },
+        region_cap_bp: {
+            type: 'integer',
+            title: 'Region Cap Bp'
+        },
+        suggestion_padding_bp: {
+            type: 'integer',
+            title: 'Suggestion Padding Bp'
+        }
+    },
+    type: 'object',
+    required: ['document_id', 'total_variants', 'contigs', 'contigs_truncated', 'first_variant', 'suggestions', 'region_cap_bp', 'suggestion_padding_bp'],
+    title: 'ConsensusRegionsPublic',
+    description: `Variant-aware region suggestions for one document (issue 118).
+
+\`\`suggestions[0]\`\` is the primary suggestion (densest cluster on
+the main contig) the panel prefills; an empty \`\`suggestions\`\` with
+\`\`total_variants\`\` 0 means the document has no variant records.
+Gene-name lookup is deferred (no bundled annotation source).`
+} as const;
+
 export const ConsensusRequestSchema = {
     properties: {
         chrom: {
@@ -615,7 +753,15 @@ export const ConsensusRequestSchema = {
     required: ['chrom', 'start', 'end'],
     title: 'ConsensusRequest',
     description: `One region to reconstruct. \`\`start\`\`/\`\`end\`\` are 1-based inclusive;
-\`\`genome\`\` is optional when the document declares its assembly.`
+\`\`genome\`\` is optional when the document declares its assembly.
+\`\`include_filtered\`\` opts in to applying non-PASS records (FILTER
+neither "PASS" nor "."); default off, stamped in the run params.
+\`\`sample\`\` selects whose genome to reconstruct (issue 117): omitted
+means the first sample in the VCF header, a name selects that sample,
+and \`\`"union"\`\` is the labelled synthetic union of all samples; any
+sample request on a sites-only VCF is refused. \`\`het_mode\`\` renders
+het sites as the ALT (default), an IUPAC ambiguity code, or masked
+as N. Both are stamped in the run params and artifact payload.`
 } as const;
 
 export const ConsensusSamplesPublicSchema = {
@@ -1032,6 +1178,28 @@ export const DocumentPublicSchema = {
                 }
             ],
             title: 'Fetched At'
+        },
+        validation_error_count: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Validation Error Count'
+        },
+        validation_warning_count: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Validation Warning Count'
         }
     },
     type: 'object',

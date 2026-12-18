@@ -103,6 +103,23 @@ Policies (deliberate, documented):
   to ``counts.skipped``.
 - **Region honesty**: regions beyond the bundled GRCh38 contig lengths (or
   the VCF's own ``##contig`` declarations) are refused, never truncated.
+- **Variant-aware entry (issue 118)**: ``document_variant_regions``
+  suggests starting regions from the document's own variant positions
+  (positions only, bounded gzip-aware read) so the panel no longer
+  defaults to chr1:1-1000 regardless of content. The algorithm is
+  deterministic: contigs rank by variant count (ties by canonical
+  contig order chr1..chr22, chrX, chrY, chrM, then name); the primary
+  suggestion is the densest cluster on the main contig — the earliest
+  window of ``cap - 2 * padding`` bp holding the most variant POS —
+  padded by ``SUGGESTION_PADDING_BP`` on each side and clamped to
+  ``[1, contig length]`` and the region cap. Further suggestions are
+  the main contig's full variant span (capped at the region limit,
+  starting at its first variant) and the densest cluster of each other
+  supported contig, deduplicated, at most ``MAX_REGION_SUGGESTIONS``.
+  Contigs the consensus cannot run on (outside chr1..chr22/X/Y/M) are
+  listed with their counts but never suggested. Gene-name lookup is
+  deferred: it needs an external annotation source this service does
+  not bundle, and guessing coordinates would be worse than none.
 - **Determinism (issue 116)**: the artifact payload is content-addressed by
   its canonical-JSON sha256, so it must not carry run-specific retrieval
   facts — ``fetched_at``/``cache_hit`` live in the run's ``runtime_info``
@@ -150,6 +167,17 @@ _CONTIG_RE = re.compile(r"^chr(1[0-9]|2[0-2]|[1-9]|X|Y|M)$")
 # sample value for the labelled synthetic union of all samples.
 UNION_SAMPLE = "union"
 HET_MODES = ("alt", "iupac", "mask_n")
+
+# Issue 118: variant-aware region suggestions. Padding frames a cluster
+# with reference context on each side; suggestions never exceed the
+# per-run region cap (settings.REFERENCE_MAX_REGION_BP).
+SUGGESTION_PADDING_BP = 500
+MAX_REGION_SUGGESTIONS = 4
+MAX_CONTIGS_LISTED = 50
+_STANDARD_CONTIGS = tuple(
+    [str(number) for number in range(1, 23)] + ["X", "Y", "M"]
+)
+_CONTIG_ORDER = {name: index for index, name in enumerate(_STANDARD_CONTIGS)}
 # IUPAC ambiguity code for an unordered REF/ALT base pair (het SNVs).
 _IUPAC_CODES = {
     frozenset("AG"): "R",
@@ -906,6 +934,275 @@ def document_header_info(
     return _declared_contig_lengths(head), parse_vcf_sample_names(head)
 
 
+def parse_vcf_positions(text: str) -> list[tuple[str, int, int]]:
+    """(chrom as written, POS, REF span end) per VCF data line (issue 118).
+
+    Positions only — no allele/genotype interpretation — for region
+    suggestions. Structural problems (data before the ``#CHROM``
+    header, too few columns, a non-integer or non-positive POS) fail
+    with the same actionable error as ``parse_vcf_records``: silently
+    skipping records would make the suggestions lie about the file.
+    """
+    positions: list[tuple[str, int, int]] = []
+    header_seen = False
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.rstrip("\r")
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            if stripped.startswith("#CHROM"):
+                header_seen = True
+            continue
+        if not header_seen:
+            raise ConsensusInputError(
+                "VCF data rows appear before a #CHROM header line — run "
+                "format validation on the document first."
+            )
+        parts = stripped.split("\t")
+        if len(parts) < 5:
+            raise ConsensusInputError(
+                f"Malformed VCF record at line {line_number}: expected at "
+                "least CHROM/POS/ID/REF/ALT columns."
+            )
+        try:
+            pos = int(parts[1])
+        except ValueError as exc:
+            raise ConsensusInputError(
+                f"Malformed VCF record at line {line_number}: POS is not an "
+                "integer."
+            ) from exc
+        if pos < 1:
+            raise ConsensusInputError(
+                f"Malformed VCF record at line {line_number}: POS must be "
+                "≥ 1 (1-based)."
+            )
+        ref_end = pos + max(len(parts[3]), 1) - 1
+        positions.append((parts[0], pos, ref_end))
+    return positions
+
+
+def _contig_key(chrom: str) -> str:
+    """Grouping key for a contig name: standard contigs canonicalise to
+    ``1``..``22``/``X``/``Y``/``M`` (``chr17``/``17``/``CHR17`` are one
+    contig); anything else groups by its name as written."""
+    normalized = normalize_chrom(chrom)
+    upper = normalized.upper()
+    return upper if upper in _CONTIG_ORDER else normalized
+
+
+def _contig_display(key: str, first_written: str) -> str:
+    """``chr17`` for a standard contig; the name as written otherwise."""
+    return f"chr{key}" if key in _CONTIG_ORDER else first_written
+
+
+def _contig_sort_key(key: str) -> tuple[int, str]:
+    return (_CONTIG_ORDER.get(key, len(_CONTIG_ORDER)), key)
+
+
+def _clamp_suggestion(
+    start: int, end: int, cap: int, contig_length: int | None
+) -> tuple[int, int] | None:
+    """Clamp a suggested 1-based inclusive region to ``[1, contig
+    length]`` and the region cap; ``None`` when nothing valid remains
+    (e.g. every variant sits past the declared contig length)."""
+    start = max(1, start)
+    if contig_length is not None:
+        if start > contig_length:
+            return None
+        end = min(end, contig_length)
+    end = min(end, start + cap - 1)
+    if end < start:
+        return None
+    return start, end
+
+
+def _densest_cluster_region(
+    entries: list[tuple[int, int]], cap: int, contig_length: int | None
+) -> tuple[int, int] | None:
+    """Earliest densest cluster of one contig, padded and clamped.
+
+    ``entries`` are (pos, ref_end) sorted by pos. The cluster is the
+    earliest window of ``cap - 2 * SUGGESTION_PADDING_BP`` bp (so the
+    padded region fits the cap) holding the most variant POS; ties go
+    to the earliest window. The region pads the cluster's first POS
+    and last REF span end by ``SUGGESTION_PADDING_BP`` each side.
+    """
+    if not entries:
+        return None
+    window_bp = max(cap - 2 * SUGGESTION_PADDING_BP, 1)
+    best_start_index = 0
+    best_count = 0
+    right = 0
+    for left, (pos, _ref_end) in enumerate(entries):
+        right = max(right, left)
+        while (
+            right + 1 < len(entries)
+            and entries[right + 1][0] - pos + 1 <= window_bp
+        ):
+            right += 1
+        count = right - left + 1
+        if count > best_count:
+            best_count = count
+            best_start_index = left
+    cluster = entries[best_start_index : best_start_index + best_count]
+    return _clamp_suggestion(
+        cluster[0][0] - SUGGESTION_PADDING_BP,
+        max(ref_end for _pos, ref_end in cluster) + SUGGESTION_PADDING_BP,
+        cap,
+        contig_length,
+    )
+
+
+def suggest_variant_regions(
+    positions: list[tuple[str, int, int]],
+    *,
+    cap: int,
+    contig_lengths: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Variant-aware region suggestions from parsed positions (issue 118).
+
+    Deterministic; see the module docstring for the algorithm. Returns
+    the response body for ``GET /documents/{id}/consensus/regions``
+    minus ``document_id``: total variant count, per-contig counts with
+    first/last POS (ranked, capped at ``MAX_CONTIGS_LISTED`` with a
+    ``contigs_truncated`` flag), the first variant in file order, and
+    up to ``MAX_REGION_SUGGESTIONS`` suggested regions whose first
+    entry is the primary (densest cluster on the main contig).
+    """
+    lengths = contig_lengths or {}
+    grouped: dict[str, list[tuple[int, int]]] = {}
+    first_written: dict[str, str] = {}
+    for chrom, pos, ref_end in positions:
+        key = _contig_key(chrom)
+        grouped.setdefault(key, []).append((pos, ref_end))
+        first_written.setdefault(key, chrom)
+    for entries in grouped.values():
+        entries.sort()
+
+    ranked_keys = sorted(
+        grouped,
+        key=lambda key: (-len(grouped[key]), _contig_sort_key(key)),
+    )
+    contigs = [
+        {
+            "chrom": _contig_display(key, first_written[key]),
+            "variant_count": len(grouped[key]),
+            "first_pos": grouped[key][0][0],
+            "last_pos": grouped[key][-1][0],
+        }
+        for key in ranked_keys[:MAX_CONTIGS_LISTED]
+    ]
+
+    suggestions: list[dict[str, Any]] = []
+    seen: set[tuple[str, int, int]] = set()
+
+    def add_suggestion(
+        key: str, region: tuple[int, int] | None, kind: str, reason: str
+    ) -> None:
+        if region is None or len(suggestions) >= MAX_REGION_SUGGESTIONS:
+            return
+        chrom = _contig_display(key, first_written[key])
+        start, end = region
+        if (chrom, start, end) in seen:
+            return
+        seen.add((chrom, start, end))
+        in_region = sum(
+            1 for pos, _ref_end in grouped[key] if start <= pos <= end
+        )
+        suggestions.append(
+            {
+                "chrom": chrom,
+                "start": start,
+                "end": end,
+                "kind": kind,
+                "variant_count": in_region,
+                "reason": reason,
+            }
+        )
+
+    supported_keys = [key for key in ranked_keys if key in _CONTIG_ORDER]
+    for rank, key in enumerate(supported_keys):
+        entries = grouped[key]
+        chrom = _contig_display(key, first_written[key])
+        length = lengths.get(key)
+        add_suggestion(
+            key,
+            _densest_cluster_region(entries, cap, length),
+            "densest_cluster",
+            f"Densest variant cluster on {chrom} "
+            f"({len(entries)} variant{'s' if len(entries) != 1 else ''} "
+            "on this contig), padded with reference context.",
+        )
+        if rank == 0:
+            span_start = entries[0][0] - SUGGESTION_PADDING_BP
+            span_end = (
+                max(ref_end for _pos, ref_end in entries)
+                + SUGGESTION_PADDING_BP
+            )
+            capped = span_end - max(1, span_start) + 1 > cap
+            add_suggestion(
+                key,
+                _clamp_suggestion(span_start, span_end, cap, length),
+                "variant_span_capped" if capped else "variant_span",
+                (
+                    f"Span of all {chrom} variants, capped at the "
+                    f"{cap} bp region limit from the first variant."
+                    if capped
+                    else f"Span of all {chrom} variants, padded with "
+                    "reference context."
+                ),
+            )
+
+    first_variant = None
+    if positions:
+        chrom, pos, _ref_end = positions[0]
+        first_variant = {
+            "chrom": _contig_display(_contig_key(chrom), chrom),
+            "pos": pos,
+        }
+    return {
+        "total_variants": len(positions),
+        "contigs": contigs,
+        "contigs_truncated": len(ranked_keys) > MAX_CONTIGS_LISTED,
+        "first_variant": first_variant,
+        "suggestions": suggestions,
+        "region_cap_bp": cap,
+        "suggestion_padding_bp": SUGGESTION_PADDING_BP,
+    }
+
+
+def document_variant_regions(
+    document: Document, declared_assembly: str | None = None
+) -> dict[str, Any]:
+    """Region suggestions for one variants document (issue 118).
+
+    Bounded, gzip-aware read via ``_read_document_text``; positions
+    only via ``parse_vcf_positions``. Contig lengths come from the
+    VCF's own ``##contig`` declarations first, then the bundled
+    lengths for the resolved assembly (the declared assembly, else
+    the hg38 default a run would use). An unsupported declared
+    assembly does not block suggestions — the run itself refuses it —
+    so bundled lengths are simply skipped then.
+    """
+    text = _read_document_text(document)
+    positions = parse_vcf_positions(text)
+    lengths = {
+        _contig_key(chrom): length
+        for chrom, length in _declared_contig_lengths(text).items()
+    }
+    try:
+        _genome, assembly, _declared = resolve_genome(None, declared_assembly)
+    except ConsensusInputError:
+        assembly = None
+    for chrom, length in ASSEMBLY_CONTIG_LENGTHS.get(assembly or "", {}).items():
+        lengths.setdefault(_contig_key(chrom), length)
+    return suggest_variant_regions(
+        positions,
+        cap=settings.REFERENCE_MAX_REGION_BP,
+        contig_lengths=lengths,
+    )
+
+
 def _declared_assembly_for(session: Session, document: Document) -> str | None:
     from sqlmodel import select
 
@@ -1013,6 +1310,9 @@ def build_consensus_payload(
             "assembly": assembly,
             "assembly_declared": assembly_declared,
             "document_id": str(document.id),
+            # Input provenance for the export manifest (issue 118): a
+            # function of the input document only, so determinism holds.
+            "document_sha256": document.sha256,
             "sample": sample_stamp,
             "het_mode": het_mode,
             "phasing": _phasing_description(sample_stamp, union, het_mode),

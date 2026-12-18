@@ -1,6 +1,7 @@
 import type {
   AnalysisArtifactsPublic,
   AnalysisRunPublic,
+  ConsensusRegionsPublic,
   ConsensusSamplesPublic,
   DatasetMetadataPublic,
 } from "@/client"
@@ -82,6 +83,9 @@ export type ConsensusArtifact = {
     assembly: string
     assembly_declared: boolean
     document_id: string
+    // Issue 118: input document sha256 for the provenance manifest;
+    // absent on artifacts stored before the stamp existed.
+    document_sha256?: string | null
     // Issue 117: resolved sample name, "union", or null for sites-only;
     // absent on older artifacts.
     sample?: string | null
@@ -155,6 +159,13 @@ export const consensusApi = {
     documentId: string,
   ): Promise<ConsensusSamplesPublic> {
     return ConsensusService.readConsensusSamples({ documentId })
+  },
+
+  /** Variant-aware region suggestions from the document (issue 118). */
+  async getConsensusRegions(
+    documentId: string,
+  ): Promise<ConsensusRegionsPublic> {
+    return ConsensusService.readConsensusRegions({ documentId })
   },
 
   async getRun(runId: string): Promise<AnalysisRunPublic> {

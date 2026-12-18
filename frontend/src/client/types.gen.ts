@@ -132,8 +132,70 @@ export type CompatibilityReportsPublic = {
 };
 
 /**
+ * One contig present in the document, with its variant count.
+ */
+export type ConsensusContigPublic = {
+    chrom: string;
+    variant_count: number;
+    first_pos: number;
+    last_pos: number;
+};
+
+/**
+ * The first variant record in file order.
+ */
+export type ConsensusFirstVariantPublic = {
+    chrom: string;
+    pos: number;
+};
+
+/**
+ * Variant-aware region suggestions for one document (issue 118).
+ *
+ * ``suggestions[0]`` is the primary suggestion (densest cluster on
+ * the main contig) the panel prefills; an empty ``suggestions`` with
+ * ``total_variants`` 0 means the document has no variant records.
+ * Gene-name lookup is deferred (no bundled annotation source).
+ */
+export type ConsensusRegionsPublic = {
+    document_id: string;
+    total_variants: number;
+    contigs: Array<ConsensusContigPublic>;
+    contigs_truncated: boolean;
+    first_variant: (ConsensusFirstVariantPublic | null);
+    suggestions: Array<ConsensusRegionSuggestionPublic>;
+    region_cap_bp: number;
+    suggestion_padding_bp: number;
+};
+
+/**
+ * One suggested starting region (1-based inclusive, within the
+ * per-run region cap). ``kind`` is ``densest_cluster``,
+ * ``variant_span``, or ``variant_span_capped``; ``variant_count`` is
+ * how many of the contig's variants fall inside the region.
+ */
+export type ConsensusRegionSuggestionPublic = {
+    chrom: string;
+    start: number;
+    end: number;
+    kind: 'densest_cluster' | 'variant_span' | 'variant_span_capped';
+    variant_count: number;
+    reason: string;
+};
+
+export type kind = 'densest_cluster' | 'variant_span' | 'variant_span_capped';
+
+/**
  * One region to reconstruct. ``start``/``end`` are 1-based inclusive;
  * ``genome`` is optional when the document declares its assembly.
+ * ``include_filtered`` opts in to applying non-PASS records (FILTER
+ * neither "PASS" nor "."); default off, stamped in the run params.
+ * ``sample`` selects whose genome to reconstruct (issue 117): omitted
+ * means the first sample in the VCF header, a name selects that sample,
+ * and ``"union"`` is the labelled synthetic union of all samples; any
+ * sample request on a sites-only VCF is refused. ``het_mode`` renders
+ * het sites as the ALT (default), an IUPAC ambiguity code, or masked
+ * as N. Both are stamped in the run params and artifact payload.
  */
 export type ConsensusRequest = {
     chrom: string;
@@ -145,12 +207,14 @@ export type ConsensusRequest = {
     het_mode?: 'alt' | 'iupac' | 'mask_n';
 };
 
+export type het_mode = 'alt' | 'iupac' | 'mask_n';
+
 /**
  * VCF header sample names for the consensus sample picker.
  */
 export type ConsensusSamplesPublic = {
     document_id: string;
-    samples: Array<string>;
+    samples: Array<(string)>;
     sites_only: boolean;
     default_sample: (string | null);
 };
@@ -817,6 +881,12 @@ export type ConsensusReadConsensusSamplesData = {
 };
 
 export type ConsensusReadConsensusSamplesResponse = (ConsensusSamplesPublic);
+
+export type ConsensusReadConsensusRegionsData = {
+    documentId: string;
+};
+
+export type ConsensusReadConsensusRegionsResponse = (ConsensusRegionsPublic);
 
 export type DocumentsCreateDocumentData = {
     formData: Body_documents_create_document;

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import AxeBuilder from "@axe-core/playwright"
 import { expect, type Page, test } from "@playwright/test"
 
@@ -6,9 +7,16 @@ import {
   resolveConsensusCounts,
 } from "../src/components/Documents/consensusCounts"
 import {
+  buildConsensusFasta,
+  buildConsensusManifest,
+  consensusFastaFilename,
+  consensusManifestFilename,
+} from "../src/components/Documents/consensusExport"
+import {
   consensusMarkerOffsets,
   referenceMarkerOffsets,
 } from "../src/components/Documents/consensusOffsets"
+import type { ConsensusArtifact } from "../src/services/consensus"
 
 // Story 68-B — Level 1 genomics track on the document page: consensus form,
 // run lifecycle (queued → succeeded), base-coloured track with ruler and
@@ -133,8 +141,9 @@ function artifactPayload() {
       assembly: "grch38",
       assembly_declared: false,
       document_id: DOCUMENT_ID,
+      document_sha256: "f".repeat(64),
       sample: "S1",
-      het_mode: "alt",
+      het_mode: "iupac",
       phasing:
         "none (single sample S1; het sites shown as ALT; no haplotype phasing)",
       include_filtered: false,
@@ -146,11 +155,14 @@ function artifactPayload() {
       source_url: "https://api.genome.ucsc.edu/getData/sequence?...",
       fetched_at: "2026-12-03T00:00:01Z",
       response_sha256: "a".repeat(64),
+      sequence_sha256: "e".repeat(64),
       cache_key_sha256: "b".repeat(64),
       cache_hit: false,
     },
     consensus_sequence: CONSENSUS.sequence,
+    consensus_sequence_sha256: "d".repeat(64),
     reference_sequence: REFERENCE,
+    reference_sequence_sha256: "e".repeat(64),
     chemistry: {
       gc_percent: 50.0,
       n_non_acgt_bases: 0,
@@ -175,19 +187,24 @@ function artifactPayload() {
         "Gardiner-Garden & Frommer 1987, J Mol Biol 196:261-282",
       ],
     },
-    applied: CONSENSUS.applied.map((variant) => ({
+    applied: CONSENSUS.applied.map((variant, index) => ({
       chrom: "1",
       pos: variant.pos,
-      id: null,
+      id: index === 0 ? "rs123" : null,
       ref: variant.ref,
       alt: variant.alt,
-      qual: 60,
+      qual: index === 0 ? 60 : 42,
       filter: "PASS",
-      gt: ["0/1"],
-      line: 1,
-      genotype_class: "het",
-      het_mode: "alt",
-      rendered_alt: variant.alt,
+      gt: index === 0 ? ["0/1"] : ["1/1"],
+      line: index + 1,
+      genotype_class: index === 0 ? "het" : "hom_alt",
+      het_mode: "iupac",
+      // Issue 118: het rendering changed the spliced base, so the
+      // applied table must show REF, ALT, and the rendered ALT.
+      rendered_alt: index === 0 ? "R" : variant.alt,
+      ...(index === 0
+        ? { het_note: "het SNV rendered as IUPAC ambiguity code R (T/G)" }
+        : {}),
     })),
     skipped: [
       {
@@ -289,19 +306,74 @@ function artifactPayload() {
 
 const EMPTY_LIST = { data: [], count: 0 }
 
+function regionsJson() {
+  return {
+    document_id: DOCUMENT_ID,
+    total_variants: 63,
+    contigs: [
+      { chrom: "chr1", variant_count: 60, first_pos: 1020, last_pos: 3050 },
+      {
+        chrom: "chr17",
+        variant_count: 3,
+        first_pos: 7676600,
+        last_pos: 7677200,
+      },
+    ],
+    contigs_truncated: false,
+    first_variant: { chrom: "chr1", pos: 1020 },
+    suggestions: [
+      {
+        chrom: "chr1",
+        start: 520,
+        end: 3550,
+        kind: "densest_cluster",
+        variant_count: 60,
+        reason: "Densest variant cluster on chr1, padded.",
+      },
+      {
+        chrom: "chr17",
+        start: 7676100,
+        end: 7677700,
+        kind: "densest_cluster",
+        variant_count: 3,
+        reason: "Densest variant cluster on chr17, padded.",
+      },
+    ],
+    region_cap_bp: 50000,
+    suggestion_padding_bp: 500,
+  }
+}
+
 async function mockDocumentAndConsensus(
   page: Page,
-  options: { runStatuses: string[]; samples?: string[] },
+  options: {
+    runStatuses: string[]
+    samples?: string[]
+    regions?: ReturnType<typeof regionsJson>
+    regionsDelayMs?: number
+  },
 ) {
   const sampleNames = options.samples ?? ["S1", "S2"]
   let runCalls = 0
   let consensusPosts = 0
   let lastConsensusBody: Record<string, unknown> | null = null
-  await page.route(/\/api\/v1\//, (route, request) => {
+  await page.route(/\/api\/v1\//, async (route, request) => {
     const url = new URL(request.url())
     const path = url.pathname
     const _method = request.method()
 
+    if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus/regions`)) {
+      if (options.regionsDelayMs) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, options.regionsDelayMs),
+        )
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(options.regions ?? regionsJson()),
+      })
+    }
     if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus/samples`)) {
       return route.fulfill({
         status: 200,
@@ -454,6 +526,21 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
     "Auto (defaults to hg38)",
   )
 
+  // Issue 118: the region prefills from the document's own variants
+  // (densest cluster), not chr1:1-1000, and chips apply suggestions.
+  await expect(page.getByTestId("consensus-regions-summary")).toContainText(
+    "63 variants in this document (chr1: 60",
+  )
+  await expect(page.getByTestId("consensus-chrom")).toHaveValue("chr1")
+  await expect(page.getByTestId("consensus-start")).toHaveValue("520")
+  await expect(page.getByTestId("consensus-end")).toHaveValue("3550")
+  const chips = page.getByTestId("consensus-region-suggestion")
+  await expect(chips).toHaveCount(2)
+  await chips.nth(1).click()
+  await expect(page.getByTestId("consensus-chrom")).toHaveValue("chr17")
+  await expect(page.getByTestId("consensus-start")).toHaveValue("7676100")
+  await expect(page.getByTestId("consensus-end")).toHaveValue("7677700")
+
   // Issue 113: non-PASS opt-in exists and defaults off
   const includeFiltered = page.getByTestId("consensus-include-filtered")
   await expect(includeFiltered).toBeVisible()
@@ -545,7 +632,7 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
     "2 applied · 60 skipped in region · 1 outside region",
   )
   await expect(page.getByTestId("consensus-sample-badge")).toContainText(
-    "sample S1 · het alt",
+    "sample S1 · het iupac",
   )
   await expect(skipPanel).toContainText("filter_not_pass")
   // Issue 114: allele/genotype validation reasons are explained, with GT
@@ -592,17 +679,93 @@ test("consensus track: run lifecycle, pagination, toggle, skip panel", async ({
   await expect(helix).toBeVisible()
   await page.emulateMedia({ reducedMotion: "no-preference" })
 
-  // Story 68-D: chemistry summary stamped on BOTH views with citations
-  for (const testId of ["track-chemistry", "helix-chemistry"]) {
+  // Story 68-D chemistry summary with citations; issue 116 collapsed
+  // the duplicated helix copy into this single panel.
+  await expect(page.getByTestId("helix-chemistry")).toHaveCount(0)
+  for (const testId of ["track-chemistry"]) {
     const block = page.getByTestId(testId)
     await expect(block).toBeVisible()
-    await expect(block).toContainText("61.4 °C")
+    // 2,100 bp region: Tm is gated off past 100 bp (issue 116), so the
+    // fixture's stamped Tm must not render as a meaningful value.
+    await expect(block).toContainText("Tm shown for sequences up to 100 bp")
+    await expect(block).not.toContainText("61.4 °C")
     await expect(block).toContainText("50.0 %")
     await expect(block).toContainText("0.38")
     await expect(block).toContainText("no")
     await expect(block).toContainText("SantaLucia 1998")
     await expect(block).toContainText("Gardiner-Garden")
   }
+
+  // Issue 118: applied-variants table with rendered ALT shown
+  const appliedPanel = page.getByTestId("applied-variants-panel")
+  await expect(appliedPanel).toBeVisible()
+  await expect(page.getByTestId("applied-variant-row")).toHaveCount(2)
+  const firstApplied = page.getByTestId("applied-variant-row").first()
+  await expect(firstApplied).toContainText("chr1:1020")
+  await expect(firstApplied).toContainText("T→G (rendered R)")
+  await expect(firstApplied).toContainText("0/1")
+  await expect(firstApplied).toContainText("PASS")
+  await expect(firstApplied).toContainText("60")
+  await expect(firstApplied).toContainText("rs123")
+  await expect(firstApplied).toContainText("het")
+  await expect(page.getByTestId("applied-variant-row").nth(1)).toContainText(
+    "hom_alt",
+  )
+
+  // Issue 118: FASTA download/copy and provenance manifest download
+  const exportPanel = page.getByTestId("consensus-export-panel")
+  await expect(exportPanel).toBeVisible()
+  await expect(page.getByTestId("consensus-fasta-header")).toContainText(
+    `>OmicTerms consensus chr1:${REGION_START}-${REGION_END} genome=hg38 assembly=grch38 sample=S1 het_mode=iupac tool=variant-consensus+1.0 sha256:${"d".repeat(64)}`,
+  )
+  const [fastaDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("consensus-download-fasta").click(),
+  ])
+  expect(fastaDownload.suggestedFilename()).toBe(
+    `omicterms-consensus-chr1-${REGION_START}-${REGION_END}.fa`,
+  )
+  const fastaText = readFileSync((await fastaDownload.path())!, "utf-8")
+  const fastaLines = fastaText.trimEnd().split("\n")
+  expect(fastaLines[0]).toContain("sha256:")
+  expect(fastaLines.slice(1).join("")).toBe(CONSENSUS.sequence)
+  expect(fastaLines[1]).toHaveLength(60)
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
+  await page.getByTestId("consensus-copy-fasta").click()
+  await expect(page.getByTestId("consensus-export-feedback")).toContainText(
+    "FASTA copied to clipboard.",
+  )
+  const clipboardText = await page.evaluate(() =>
+    navigator.clipboard.readText(),
+  )
+  expect(clipboardText).toBe(fastaText)
+
+  const [manifestDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("consensus-download-manifest").click(),
+  ])
+  expect(manifestDownload.suggestedFilename()).toBe(
+    `omicterms-consensus-chr1-${REGION_START}-${REGION_END}.manifest.json`,
+  )
+  const manifest = JSON.parse(
+    readFileSync((await manifestDownload.path())!, "utf-8"),
+  )
+  expect(manifest.kind).toBe("omicterms_consensus_provenance")
+  expect(manifest.input_document.document_id).toBe(DOCUMENT_ID)
+  expect(manifest.input_document.sha256).toBe("f".repeat(64))
+  expect(manifest.input_document.sha256_source).toBe("artifact")
+  expect(manifest.tool).toEqual({
+    name: "variant-consensus",
+    version: "1.0",
+    adapter: "reference:ucsc:v1",
+  })
+  expect(manifest.reference.accession).toBe("UCSC hg38")
+  expect(manifest.reference.sequence_sha256).toBe("e".repeat(64))
+  expect(manifest.consensus.sequence_sha256).toBe("d".repeat(64))
+  expect(manifest.counts.applied).toBe(2)
+  expect(manifest.counts.applied_listed).toBe(2)
+  expect(manifest.applied_variants).toHaveLength(2)
 
   // a11y scoped to the consensus panel
   const results = await new AxeBuilder({ page })
@@ -700,4 +863,112 @@ test("consensus: sites-only VCF sends no sample", async ({ page }) => {
   )
   expect(mock.lastConsensusBody()?.sample).toBeNull()
   expect(mock.lastConsensusBody()?.het_mode).toBe("alt")
+})
+
+// Issue 118: FASTA/manifest pure helpers — header fields, 60 bp wrap,
+// provenance fields, and honest not-recorded values for old artifacts.
+test("consensus export helpers: FASTA header, wrap, manifest provenance", () => {
+  const artifact = artifactPayload() as unknown as ConsensusArtifact
+  const fasta = buildConsensusFasta(artifact)
+  const lines = fasta.trimEnd().split("\n")
+  expect(lines[0]).toBe(
+    `>OmicTerms consensus chr1:${REGION_START}-${REGION_END} ` +
+      `genome=hg38 assembly=grch38 sample=S1 het_mode=iupac ` +
+      `tool=variant-consensus+1.0 sha256:${"d".repeat(64)}`,
+  )
+  expect(lines.slice(1).every((line) => line.length <= 60)).toBe(true)
+  expect(lines.slice(1).join("")).toBe(CONSENSUS.sequence)
+  expect(consensusFastaFilename(artifact)).toBe(
+    `omicterms-consensus-chr1-${REGION_START}-${REGION_END}.fa`,
+  )
+  expect(consensusManifestFilename(artifact)).toBe(
+    `omicterms-consensus-chr1-${REGION_START}-${REGION_END}.manifest.json`,
+  )
+
+  const manifest = buildConsensusManifest(artifact)
+  expect(manifest.input_document.sha256).toBe("f".repeat(64))
+  expect(manifest.input_document.sha256_source).toBe("artifact")
+  expect(manifest.params.sample).toBe("S1")
+  expect(manifest.reference.source).toBe("ucsc-getData-sequence")
+  expect(manifest.counts.skipped_listed).toBe(artifact.skipped.length)
+
+  // Old artifact without the stamps: fallback sha is labelled, and
+  // with no fallback the manifest says unavailable instead of guessing.
+  const legacy = structuredClone(artifact)
+  delete legacy.params.document_sha256
+  delete legacy.consensus_sequence_sha256
+  const withFallback = buildConsensusManifest(legacy, {
+    documentSha256: "f".repeat(64),
+  })
+  expect(withFallback.input_document.sha256_source).toBe("document")
+  const withoutFallback = buildConsensusManifest(legacy)
+  expect(withoutFallback.input_document.sha256).toBeNull()
+  expect(withoutFallback.input_document.sha256_source).toBe("unavailable")
+  expect(withoutFallback.input_document.note).toContain("not stamped")
+  expect(buildConsensusFasta(legacy).split("\n")[0]).toContain(
+    "sha256:not-recorded",
+  )
+})
+
+// Issue 118: a manual edit made before suggestions arrive is never
+// overridden by the prefill.
+test("consensus: manual region edit is not overridden by suggestions", async ({
+  page,
+}) => {
+  const email = `consensus-manual-${Date.now()}@example.com`
+  await apiRegister(email)
+  await mockDocumentAndConsensus(page, {
+    runStatuses: ["queued"],
+    regionsDelayMs: 1500,
+  })
+
+  await page.goto("/login")
+  await page.getByTestId("email-input").fill(email)
+  await page.getByTestId("password-input").fill(password)
+  await page.getByRole("button", { name: "Log In" }).click()
+  await page.waitForURL("/")
+
+  await page.goto(`/documents/${DOCUMENT_ID}`)
+  await expect(page.getByTestId("consensus-panel")).toBeVisible()
+  await page.getByTestId("consensus-chrom").fill("chr7")
+  await page.getByTestId("consensus-start").fill("100")
+  await page.getByTestId("consensus-end").fill("200")
+  // Suggestions arrive after the edit; the form keeps the user's region.
+  await expect(page.getByTestId("consensus-regions-summary")).toBeVisible()
+  await expect(page.getByTestId("consensus-chrom")).toHaveValue("chr7")
+  await expect(page.getByTestId("consensus-start")).toHaveValue("100")
+  await expect(page.getByTestId("consensus-end")).toHaveValue("200")
+})
+
+// Issue 118: honest empty state when the document has no variants.
+test("consensus: no variants shows the empty suggestion state", async ({
+  page,
+}) => {
+  const email = `consensus-empty-${Date.now()}@example.com`
+  await apiRegister(email)
+  await mockDocumentAndConsensus(page, {
+    runStatuses: ["queued"],
+    regions: {
+      document_id: DOCUMENT_ID,
+      total_variants: 0,
+      contigs: [],
+      contigs_truncated: false,
+      first_variant: null,
+      suggestions: [],
+      region_cap_bp: 50000,
+      suggestion_padding_bp: 500,
+    },
+  })
+
+  await page.goto("/login")
+  await page.getByTestId("email-input").fill(email)
+  await page.getByTestId("password-input").fill(password)
+  await page.getByRole("button", { name: "Log In" }).click()
+  await page.waitForURL("/")
+
+  await page.goto(`/documents/${DOCUMENT_ID}`)
+  await expect(page.getByTestId("consensus-regions-empty")).toContainText(
+    "No variant records in this document",
+  )
+  await expect(page.getByTestId("consensus-region-suggestion")).toHaveCount(0)
 })
