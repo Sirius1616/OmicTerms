@@ -505,3 +505,53 @@ def test_consensus_include_filtered_opt_in_applies_and_stamps_params(
     assert low_qual["filter"] == "LowQual"
     assert low_qual["gt"] == ["0/1"]
     assert payload["consensus_sequence"][4] == "T"
+
+
+def _vcf_with_allele_validation_probes() -> bytes:
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=1000>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+        # Resolvable multi-allelic: GT 1/1 on C>G,T applies G.
+        "chr1\t2\t.\tC\tG,T\t.\tPASS\t.\tGT\t1/1",
+        "chr1\t5\t.\tA\tXYZ\t.\tPASS\t.\tGT\t0/1",  # invalid_allele
+        "chr1\t9\t.\tA\tG\t.\tPASS\t.\tGT\t0/2",  # invalid_genotype
+        "chr1\t13\t.\tN\tG\t.\tPASS\t.\tGT\t0/1",  # ref_unverifiable
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def test_consensus_allele_and_genotype_validation_end_to_end(
+    upload_env, ucsc_mock, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(
+        client, owner, sample_id, _vcf_with_allele_validation_probes()
+    )
+    run = _queue_consensus(
+        client, owner, document["id"], {"chrom": "chr1", "start": 1, "end": 30}
+    )
+    assert run["status"] == "succeeded"
+    assert run["runtime_info"]["counts"] == {
+        "records": 4,
+        "applied": 1,
+        "skipped": 3,
+    }
+    assert run["runtime_info"]["skipped_reasons"] == {
+        "invalid_allele": 1,
+        "invalid_genotype": 1,
+        "ref_unverifiable": 1,
+    }
+
+    payload = _consensus_payload(client, owner, run)
+    # Only the selected ALT (G at pos2) was spliced in; XYZ never appears.
+    assert payload["consensus_sequence"] == "AGGT" + REFERENCE_30BP[4:30]
+    assert "XYZ" not in payload["consensus_sequence"]
+    assert payload["applied"][0]["alt"] == "G"
+    assert payload["applied"][0]["gt"] == ["1/1"]
+    assert [entry["reason"] for entry in payload["skipped"]] == [
+        "invalid_allele",
+        "invalid_genotype",
+        "ref_unverifiable",
+    ]

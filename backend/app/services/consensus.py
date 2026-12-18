@@ -3,8 +3,9 @@
 Reconstructs a consensus sequence for one reference region by applying a
 variants document's calls onto the fetched reference. Deterministic by
 construction: sorted variant application, explicit machine-readable skip
-reasons, and a union-genotype rule — **any ALT in any sample applies the ALT**
-(haplotype phasing is explicitly out of scope; the output says so).
+reasons, and a union-genotype rule — **the ALT selected by any sample
+applies, provided every carrying sample selects the same ALT** (haplotype
+phasing is explicitly out of scope; the output says so).
 
 Policies (deliberate, documented):
 
@@ -12,17 +13,44 @@ Policies (deliberate, documented):
   convention); internally everything is 0-based half-open
   (``start0 = start - 1``, ``end0 = end``).
 - **Union GT**: if the VCF has genotype columns, a record applies when any
-  sample carries any non-zero allele; an all-reference/missing genotype is
-  skipped with ``no_alt_genotype``. Without genotype columns the file is
-  treated as sites-only and the ALT applies.
+  sample carries an ALT and every carrying sample selects the same ALT; an
+  all-reference/missing genotype is skipped with ``no_alt_genotype``. A
+  sample too truncated to carry the GT field is missing for that record —
+  it never hides a carrying later sample. Without genotype columns the file
+  is treated as sites-only and a single ALT applies.
+- **Genotype validity**: every GT allele must be ``.`` (missing) or an
+  integer index within the record's ALT list (0 = REF, 1..n = ALTs). Any
+  other token, or an index past the last ALT (e.g. ``0/2`` with one ALT),
+  skips the whole record with ``invalid_genotype`` — even if another sample
+  looks valid, the record's genotype data is corrupt and the consensus
+  never guesses which part to trust.
 - **FILTER honesty**: records whose FILTER is neither ``PASS`` nor ``.``
   (the VCF convention for "no filters applied", treated as unfiltered) are
   skipped with ``filter_not_pass`` unless the caller explicitly opts in with
   ``include_filtered=True``; the choice is stamped in the run params.
-- **One ALT at a time**: multi-allelic records and symbolic/structural
-  alleles are skipped with explicit reasons — the consensus never guesses.
+- **Allele validity**: REF and every ALT must match ``^[ACGTN]+$``
+  (case-insensitive). Anything else — ``XYZ``, an IUPAC ambiguity code like
+  ``R``, a breakend like ``A[7:100[``, an empty allele — is skipped with
+  ``invalid_allele`` and never spliced into the sequence. Symbolic /
+  structural alleles (``<DEL>``, ``*``, ``.``) keep the more specific
+  ``symbolic_or_unrepresentable`` reason. Every ALT is validated, even one
+  no sample selects: a corrupt ALT list makes the record untrustworthy.
+- **One ALT at a time**: a multi-allelic record applies only when the union
+  genotype unambiguously selects exactly one ALT across all carrying
+  samples (e.g. ``1/1`` or ``0/1`` on ``A>G,T`` applies ``G``; ``0/2``
+  applies ``T``). Carriers selecting different ALTs (``1/2``, or ``0/1`` in
+  one sample and ``0/2`` in another), and sites-only multi-allelic records
+  with no genotype to resolve them, are skipped with ``multi_allelic`` —
+  the consensus never guesses. The applied entry's ``alt`` is the selected
+  ALT; a skipped entry's ``alt`` shows the full comma-joined ALT list.
 - **REF honesty**: a record whose REF does not match the fetched reference
   (case-insensitive) is skipped with ``ref_mismatch`` — never force-applied.
+  A REF containing ``N`` anywhere (all-N or mixed, e.g. ``AN``) cannot
+  verify against the reference — ``N`` in the reference is unknown, not a
+  match, and a partially matching REF still leaves the N positions
+  unverified — so it is skipped with ``ref_unverifiable``. This is the
+  safest reading: no REF base is ever taken on faith. (An ALT may contain
+  ``N``; it is spelled as written.)
 - **Overlaps**: overlapping spans are resolved deterministically; the second
   overlapping record is skipped with ``overlaps_previous``.
 - **Region honesty**: regions beyond the bundled GRCh38 contig lengths (or
@@ -56,7 +84,10 @@ TOOL_NAME = "variant-consensus"
 TOOL_VERSION = "1.0"
 ADAPTER_ID = "reference:ucsc:v1"
 
-SYMBOLIC_RE = re.compile(r"[<>*.]")
+# Symbolic / structural alleles keep their specific skip reason; every
+# other non-ACGTN allele is invalid_allele (issue 114).
+SYMBOLIC_RE = re.compile(r"^(?:<[^>]+>|\*|\.)$")
+ALLELE_RE = re.compile(r"^[ACGTN]+$", re.IGNORECASE)
 _CONTIG_RE = re.compile(r"^chr(1[0-9]|2[0-2]|[1-9]|X|Y|M)$")
 
 
@@ -75,12 +106,14 @@ class VariantRecord:
     alt: str  # first ALT allele
     multi_allelic: bool
     has_gt: bool
-    carries_alt: bool  # union GT: any sample carries any non-zero allele
+    # Union GT: any sample carries a valid non-zero allele index.
+    carries_alt: bool
     line_number: int
     variant_id: str | None = None  # ID column; "." (missing) becomes None
     qual: float | None = None  # QUAL column; "." (missing) becomes None
     filter_status: str = "."  # FILTER column as written ("." = unfiltered)
     gt: tuple[str, ...] = ()  # per-sample GT strings, in sample order
+    alts: tuple[str, ...] = ()  # every ALT allele, in VCF order
 
     @property
     def passes_filter(self) -> bool:
@@ -209,11 +242,35 @@ def _read_document_text(document: Document) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def _union_gt(format_field: str, sample_values: list[str]) -> tuple[bool, bool]:
+def _gt_allele_indices(genotype: str) -> list[int | None] | None:
+    """Allele indices in one GT string; ``None`` per missing (``.``) allele.
+
+    Returns ``None`` for the whole genotype when any token is neither ``.``
+    nor a non-negative integer (e.g. ``A``, ``-1``, an empty token from
+    ``0//1``) — such a genotype is invalid, not merely missing.
+    """
+    indices: list[int | None] = []
+    for token in re.split(r"[/|]", genotype):
+        if token == ".":
+            indices.append(None)
+        elif token.isascii() and token.isdigit():
+            indices.append(int(token))
+        else:
+            return None
+    return indices
+
+
+def _union_gt(
+    format_field: str, sample_values: list[str], alt_count: int
+) -> tuple[bool, bool]:
     """Return (has_gt, carries_alt) for one record's samples.
 
-    ``carries_alt`` is the union rule: any sample carrying any non-zero,
-    non-missing allele makes the record apply.
+    ``carries_alt`` is the union rule: any sample carrying a valid non-zero
+    allele index (1..``alt_count``) makes the record a carrier. A sample too
+    truncated to carry the GT field is missing for this record and is
+    skipped over — it must never hide a carrying later sample (issue 114).
+    Invalid indices do not count as carrying; ``classify_and_apply``
+    reports them as ``invalid_genotype`` from the per-sample GT strings.
     """
     keys = format_field.split(":")
     if "GT" not in keys:
@@ -222,12 +279,12 @@ def _union_gt(format_field: str, sample_values: list[str]) -> tuple[bool, bool]:
     for value in sample_values:
         parts = value.split(":")
         if len(parts) <= gt_index:
-            return True, False
-        genotype = parts[gt_index]
-        alleles = genotype.replace("|", "/").split("/")
-        for allele in alleles:
-            if allele not in ("", "0", "."):
-                return True, True
+            continue  # truncated sample: missing, keep scanning
+        indices = _gt_allele_indices(parts[gt_index])
+        if indices is None:
+            continue
+        if any(index is not None and 1 <= index <= alt_count for index in indices):
+            return True, True
     return True, False
 
 
@@ -309,7 +366,7 @@ def parse_vcf_records(text: str) -> tuple[list[VariantRecord], dict[str, int]]:
         filter_status = parts[6] if len(parts) > 6 and parts[6] else "."
         format_field = parts[8] if len(parts) > 8 else ""
         samples = parts[9:] if len(parts) > 9 else []
-        has_gt, carries_alt = _union_gt(format_field, samples)
+        has_gt, carries_alt = _union_gt(format_field, samples, len(alts))
         records.append(
             VariantRecord(
                 chrom=normalize_chrom(parts[0]),
@@ -317,6 +374,7 @@ def parse_vcf_records(text: str) -> tuple[list[VariantRecord], dict[str, int]]:
                 ref=ref,
                 alt=alts[0],
                 multi_allelic=len(alts) > 1,
+                alts=tuple(alts),
                 has_gt=has_gt,
                 carries_alt=carries_alt,
                 line_number=line_number,
@@ -328,6 +386,63 @@ def parse_vcf_records(text: str) -> tuple[list[VariantRecord], dict[str, int]]:
         )
     contig_lengths = _declared_contig_lengths(text)
     return records, contig_lengths
+
+
+def _record_alts(record: VariantRecord) -> tuple[str, ...]:
+    """Every ALT allele; falls back to the first ALT for records built
+    without the full list."""
+    return record.alts or (record.alt,)
+
+
+def _resolve_selected_alt(
+    record: VariantRecord,
+) -> tuple[str | None, str | None]:
+    """Resolve which single ALT a record applies, if any (issue 114).
+
+    Returns ``(selected_alt, None)`` to apply, or ``(None, skip_reason)``:
+
+    - ``invalid_genotype`` — any GT token is not ``.``/an integer, or an
+      index points past the last ALT (``0/2`` with one ALT must never
+      apply ALT 1). One corrupt sample skips the whole record.
+    - ``no_alt_genotype`` — no sample carries any ALT.
+    - ``multi_allelic`` — carrying samples select different ALTs, or a
+      sites-only record lists several ALTs with no genotype to resolve
+      which one applies.
+
+    A multi-allelic record whose carriers all select the same single ALT
+    (``1/1``, ``0/1``, ``0/2``, phased forms included) resolves to it.
+    """
+    alts = _record_alts(record)
+    is_multi = record.multi_allelic or len(alts) > 1
+    if not record.has_gt:
+        # Sites-only: nothing to resolve a multi-allelic record with.
+        if is_multi:
+            return None, "multi_allelic"
+        return alts[0], None
+    if not record.gt:
+        # Genotype presence known only via the union flag (records built
+        # without per-sample GT strings): a carrier applies a lone ALT,
+        # but cannot resolve which of several ALTs it carries.
+        if not record.carries_alt:
+            return None, "no_alt_genotype"
+        if is_multi:
+            return None, "multi_allelic"
+        return alts[0], None
+    selected: set[int] = set()
+    for genotype in record.gt:
+        if genotype in ("", "."):
+            continue  # missing sample (incl. truncated GT field)
+        indices = _gt_allele_indices(genotype)
+        if indices is None or any(
+            index is not None and index > len(alts) for index in indices
+        ):
+            return None, "invalid_genotype"
+        selected.update(index for index in indices if index)
+    if not selected:
+        return None, "no_alt_genotype"
+    if len(selected) > 1:
+        return None, "multi_allelic"
+    return alts[selected.pop() - 1], None
 
 
 def classify_and_apply(
@@ -345,19 +460,27 @@ def classify_and_apply(
     ascending POS order; each carries one machine-readable skip reason or is
     applied once. Non-PASS records (FILTER neither "PASS" nor ".") are
     skipped with ``filter_not_pass`` unless ``include_filtered`` is set.
-    Applied and skipped entries both carry id/qual/filter/gt as parsed.
+    Alleles must be ACGTN (``invalid_allele`` / ``symbolic_or_unrepresentable``),
+    a REF containing N is ``ref_unverifiable``, genotype indices are
+    validated (``invalid_genotype``), and a multi-allelic record applies
+    only when its carriers select one ALT (else ``multi_allelic``).
+    Applied and skipped entries both carry id/qual/filter/gt as parsed; an
+    applied entry's ``alt`` is the selected ALT, a skipped entry's ``alt``
+    is the full comma-joined ALT list.
     """
     region_contig = normalize_chrom(region_chrom)
-    in_region: list[VariantRecord] = []
+    in_region: list[tuple[VariantRecord, str]] = []
     skipped: list[dict[str, Any]] = []
 
-    def entry(record: VariantRecord) -> dict[str, Any]:
+    def entry(
+        record: VariantRecord, alt: str | None = None
+    ) -> dict[str, Any]:
         return {
             "chrom": record.chrom,
             "pos": record.pos,
             "id": record.variant_id,
             "ref": record.ref,
-            "alt": record.alt,
+            "alt": ",".join(_record_alts(record)) if alt is None else alt,
             "qual": record.qual,
             "filter": record.filter_status,
             "gt": list(record.gt),
@@ -373,14 +496,18 @@ def classify_and_apply(
         if record.chrom != region_contig:
             skip(record, "not_in_region")
             continue
-        if SYMBOLIC_RE.search(record.ref) or SYMBOLIC_RE.search(record.alt):
+        alts = _record_alts(record)
+        if SYMBOLIC_RE.fullmatch(record.ref) or any(
+            SYMBOLIC_RE.fullmatch(alt) for alt in alts
+        ):
             skip(record, "symbolic_or_unrepresentable")
             continue
-        if record.multi_allelic:
-            skip(record, "multi_allelic")
-            continue
-        if not record.ref or not record.alt:
-            skip(record, "symbolic_or_unrepresentable")
+        if not ALLELE_RE.fullmatch(record.ref) or any(
+            not ALLELE_RE.fullmatch(alt) for alt in alts
+        ):
+            # XYZ, IUPAC codes (R, Y, ...), breakends (A[7:100[), empty
+            # alleles: never spliced into the consensus verbatim.
+            skip(record, "invalid_allele")
             continue
         record_end0 = record.pos - 1 + len(record.ref)  # 0-based exclusive
         if record_end0 <= region_start0 or record.pos > region_end0:
@@ -392,10 +519,16 @@ def classify_and_apply(
         if not include_filtered and not record.passes_filter:
             skip(record, "filter_not_pass")
             continue
-        if record.has_gt and not record.carries_alt:
-            skip(record, "no_alt_genotype")
+        selected_alt, reason = _resolve_selected_alt(record)
+        if selected_alt is None:
+            skip(record, reason or "no_alt_genotype")
             continue
-        in_region.append(record)
+        if "N" in record.ref.upper():
+            # Any N in REF (all-N or mixed) leaves positions unverifiable
+            # against the reference — safest is to never apply it.
+            skip(record, "ref_unverifiable")
+            continue
+        in_region.append((record, selected_alt))
 
     # Rebuild the consensus from slices of the *original* reference plus
     # each applied ALT. Offsets are reference coordinates, so a
@@ -407,7 +540,7 @@ def classify_and_apply(
     cursor = 0  # next unconsumed offset into the reference
     applied: list[dict[str, Any]] = []
     prev_end0: int | None = None
-    for record in in_region:
+    for record, selected_alt in in_region:
         record_start0 = record.pos - 1
         offset = record_start0 - region_start0
         record_end0 = record_start0 + len(record.ref)
@@ -415,14 +548,14 @@ def classify_and_apply(
             skip(record, "overlaps_previous")
             continue
         observed = reference_upper[offset : offset + len(record.ref)]
-        if observed != record.ref:
+        if observed != record.ref.upper():
             skip(record, "ref_mismatch")
             continue
         parts.append(reference_upper[cursor:offset])
-        parts.append(record.alt)
+        parts.append(selected_alt)
         cursor = offset + len(record.ref)
         prev_end0 = record_end0
-        applied.append(entry(record))
+        applied.append(entry(record, alt=selected_alt))
     parts.append(reference_upper[cursor:])
     return "".join(parts), applied, skipped
 
@@ -512,7 +645,7 @@ def build_consensus_payload(
             "assembly": assembly,
             "assembly_declared": assembly_declared,
             "document_id": str(document.id),
-            "phasing": "none (union GT — any ALT applies)",
+            "phasing": "none (union GT — one ALT selected across samples applies)",
             "include_filtered": include_filtered,
         },
         "reference": {

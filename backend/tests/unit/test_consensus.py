@@ -561,3 +561,245 @@ def test_non_pass_record_applies_only_with_include_filtered_opt_in():
             "gt": ["0/1", "0/0"], "line": 1,
         }
     ]
+
+
+# --- Issue 114: allele and genotype validation gaps ---
+# Invalid alleles must never be spliced verbatim, an N-containing REF can
+# never verify, GT indices are validated against the ALT list, a truncated
+# sample must not hide a carrying later sample, and a multi-allelic record
+# applies only when its carriers unambiguously select one ALT.
+
+
+def _vcf_samples(text: str, samples: tuple[str, ...] = ("S1",)) -> str:
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr7,length=10000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+        + "\t".join(samples)
+        + "\n"
+    )
+    return header + text
+
+
+def _classify_vcf(text: str, reference: str = "ACGTACGTAC"):
+    records, _ = parse_vcf_records(text)
+    return classify_and_apply(reference, 0, len(reference), records, "chr7")
+
+
+@pytest.mark.parametrize(
+    "ref,alt",
+    [
+        ("A", "XYZ"),  # audit probe: nonsense ALT spliced verbatim
+        ("A", "R"),  # IUPAC ambiguity code is not a spelled base
+        ("A", "A[7:100["),  # breakend notation
+        ("A", "A]7:100]"),  # breakend, other orientation
+        ("XYZ", "G"),  # invalid REF is rejected the same way
+        ("R", "G"),
+    ],
+)
+def test_invalid_alleles_are_skipped_never_spliced(ref, alt):
+    reference = "ACGTACGTAC"
+    text = _vcf_samples(f"7\t1\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, skipped = _classify_vcf(text, reference)
+    assert applied == []
+    assert consensus == reference
+    assert [entry["reason"] for entry in skipped] == ["invalid_allele"]
+
+
+@pytest.mark.parametrize("alt", ["<DEL>", "*", "."])
+def test_symbolic_alleles_keep_their_specific_reason(alt):
+    text = _vcf_samples(f"7\t1\t.\tA\t{alt}\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == [
+        "symbolic_or_unrepresentable"
+    ]
+
+
+def test_alt_containing_n_is_spelled_as_written():
+    # Only REF N is unverifiable; an ALT may legitimately spell N.
+    text = _vcf_samples("7\t1\t.\tA\tN\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, skipped = _classify_vcf(text)
+    assert skipped == []
+    assert len(applied) == 1
+    assert consensus == "NCGTACGTAC"
+
+
+@pytest.mark.parametrize(
+    "reference,ref,alt",
+    [
+        ("NCGTACGTAC", "N", "G"),  # all-N REF vs reference N: not a match
+        ("NNGTACGTAC", "NN", "GG"),  # all-N, multi-base
+        # Mixed REF: the A matches and N "matches" N, but the N position
+        # is still unverified — safest reading skips the whole record.
+        ("ANGTACGTAC", "AN", "AG"),
+    ],
+)
+def test_ref_containing_n_is_unverifiable(reference, ref, alt):
+    text = _vcf_samples(f"7\t1\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT\t0/1\n")
+    consensus, applied, skipped = _classify_vcf(text, reference)
+    assert applied == []
+    assert consensus == reference
+    assert [entry["reason"] for entry in skipped] == ["ref_unverifiable"]
+
+
+@pytest.mark.parametrize("gt", ["0/2", "2/2", "./2", "0/3"])
+def test_gt_index_past_alt_list_is_invalid_genotype(gt):
+    # Audit probe: GT 0/2 with one ALT used to apply ALT 1 anyway.
+    text = _vcf_samples(f"7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t{gt}\n")
+    records, _ = parse_vcf_records(text)
+    assert records[0].carries_alt is False
+    consensus, applied, skipped = classify_and_apply(
+        "ACGTACGTAC", 0, 10, records, "chr7"
+    )
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["invalid_genotype"]
+    assert skipped[0]["gt"] == [gt]
+
+
+@pytest.mark.parametrize("gt", ["A/1", "0/-1", "0//1", "0/²"])
+def test_non_integer_gt_token_is_invalid_genotype(gt):
+    text = _vcf_samples(f"7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t{gt}\n")
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["invalid_genotype"]
+
+
+def test_one_invalid_sample_skips_record_despite_valid_carrier():
+    # Documented decision: corrupt genotype data skips the whole record;
+    # the consensus never guesses which sample to trust.
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/2\n", samples=("S1", "S2")
+    )
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["invalid_genotype"]
+
+
+def test_truncated_first_sample_does_not_hide_carrying_second():
+    # Audit probe: FORMAT DP:GT with S1 truncated to just DP used to
+    # early-return "no carrier" before ever looking at S2.
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG\t.\tPASS\t.\tDP:GT\t30\t30:0/1\n",
+        samples=("S1", "S2"),
+    )
+    records, _ = parse_vcf_records(text)
+    assert records[0].gt == (".", "0/1")  # truncated sample is missing
+    assert records[0].has_gt and records[0].carries_alt
+    consensus, applied, skipped = classify_and_apply(
+        "ACGTACGTAC", 0, 10, records, "chr7"
+    )
+    assert skipped == []
+    assert len(applied) == 1
+    assert consensus == "GCGTACGTAC"
+
+
+def test_truncated_first_sample_and_hom_ref_second_is_no_alt():
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG\t.\tPASS\t.\tDP:GT\t30\t30:0/0\n",
+        samples=("S1", "S2"),
+    )
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["no_alt_genotype"]
+
+
+@pytest.mark.parametrize(
+    "gt,expected_alt,expected_consensus",
+    [
+        ("1/1", "G", "GCGTACGTAC"),  # audit probe: resolvable multi
+        ("0/1", "G", "GCGTACGTAC"),
+        ("0/2", "T", "TCGTACGTAC"),  # selects ALT 2, not the first ALT
+        ("2/2", "T", "TCGTACGTAC"),
+        ("0|2", "T", "TCGTACGTAC"),  # phased form resolves the same
+        ("1", "G", "GCGTACGTAC"),  # haploid
+    ],
+)
+def test_resolvable_multi_allelic_applies_selected_alt(
+    gt, expected_alt, expected_consensus
+):
+    text = _vcf_samples(f"7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t{gt}\n")
+    consensus, applied, skipped = _classify_vcf(text)
+    assert skipped == []
+    assert consensus == expected_consensus
+    # The applied entry names the selected ALT, not the full ALT list.
+    assert applied[0]["alt"] == expected_alt
+    assert applied[0]["gt"] == [gt]
+
+
+def test_multi_allelic_union_across_samples_selecting_same_alt_applies():
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/1\t1/1\n",
+        samples=("S1", "S2"),
+    )
+    consensus, applied, skipped = _classify_vcf(text)
+    assert skipped == []
+    assert consensus == "GCGTACGTAC"
+    assert applied[0]["alt"] == "G"
+
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/0\t0/2\n",
+        samples=("S1", "S2"),
+    )
+    consensus, applied, skipped = _classify_vcf(text)
+    assert skipped == []
+    assert consensus == "TCGTACGTAC"
+    assert applied[0]["alt"] == "T"
+
+
+@pytest.mark.parametrize(
+    "gt_columns,samples",
+    [
+        (("1/2",), ("S1",)),  # one sample carries both ALTs
+        (("0/1", "0/2"), ("S1", "S2")),  # carriers disagree across samples
+    ],
+)
+def test_conflicting_multi_allelic_carriers_are_skipped(gt_columns, samples):
+    text = _vcf_samples(
+        "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t" + "\t".join(gt_columns) + "\n",
+        samples=samples,
+    )
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["multi_allelic"]
+    # The skipped entry shows the full ALT list that could not resolve.
+    assert skipped[0]["alt"] == "G,T"
+
+
+def test_sites_only_multi_allelic_is_skipped():
+    text = _vcf("7\t1\t.\tA\tG,T\t.\tPASS\t.\n")
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["multi_allelic"]
+
+
+def test_multi_allelic_without_carrier_is_no_alt_genotype():
+    text = _vcf_samples("7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/0\n")
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == ["no_alt_genotype"]
+
+
+@pytest.mark.parametrize(
+    "alts,reason",
+    [
+        ("G,XYZ", "invalid_allele"),
+        ("G,<DEL>", "symbolic_or_unrepresentable"),
+    ],
+)
+def test_unselected_invalid_alt_still_skips_record(alts, reason):
+    # Every ALT is validated, even one no sample selects: a corrupt ALT
+    # list makes the whole record untrustworthy.
+    text = _vcf_samples(f"7\t1\t.\tA\t{alts}\t.\tPASS\t.\tGT\t1/1\n")
+    consensus, applied, skipped = _classify_vcf(text)
+    assert applied == []
+    assert consensus == "ACGTACGTAC"
+    assert [entry["reason"] for entry in skipped] == [reason]
