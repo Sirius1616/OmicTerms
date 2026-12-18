@@ -125,6 +125,16 @@ export default function GenomicsTrack({
             {formatConsensusCounts(artifact.counts)}
           </Badge>
           <Badge variant="outline">{artifact.params.region_bp} bp region</Badge>
+          {artifact.params.het_mode ? (
+            <Badge variant="outline" data-testid="consensus-sample-badge">
+              {artifact.params.sample === "union"
+                ? "union of all samples (synthetic)"
+                : artifact.params.sample
+                  ? `sample ${artifact.params.sample}`
+                  : "sites-only"}{" "}
+              · het {artifact.params.het_mode}
+            </Badge>
+          ) : null}
           {artifact.reference.cache_hit ? (
             <Badge variant="outline">reference from cache</Badge>
           ) : null}
