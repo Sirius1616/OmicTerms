@@ -6,6 +6,7 @@ import { isFixtureModeEnabled } from "@/lib/fixtures"
 import { documentsApi } from "@/services/documents"
 import { hierarchyApi } from "@/services/hierarchy"
 import type { ProvenanceEventPublic } from "@/services/provenance"
+import { parseServerDate } from "@/utils/format"
 import { useDevFixtures } from "./useDevFixtures"
 
 const FIXTURE_ACTION_BY_KIND: Record<string, string> = {
@@ -105,7 +106,8 @@ export function useDashboardData() {
   const recentFiles = [...documents]
     .sort(
       (a, b) =>
-        new Date(b.uploaded_at).getTime() - new Date(a.uploaded_at).getTime(),
+        parseServerDate(b.uploaded_at).getTime() -
+        parseServerDate(a.uploaded_at).getTime(),
     )
     .slice(0, 5)
 

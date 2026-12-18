@@ -28,6 +28,7 @@ import {
   type DatasetMetadataUpdate,
 } from "@/types/documents"
 import { handleError } from "@/utils"
+import { parseServerDate } from "@/utils/format"
 
 interface DocumentMetadataPanelProps {
   documentId: string
@@ -77,6 +78,7 @@ const DocumentMetadataPanel = ({ documentId }: DocumentMetadataPanelProps) => {
       documentsApi.updateMetadata(documentId, values),
     onSuccess: (saved) => {
       queryClient.setQueryData(["document-metadata", documentId], saved)
+      setForm(toForm(saved))
       queryClient.invalidateQueries({ queryKey: ["document", documentId] })
       showSuccessToast("Dataset metadata saved")
     },
@@ -210,7 +212,7 @@ const DocumentMetadataPanel = ({ documentId }: DocumentMetadataPanelProps) => {
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
               {data?.recorded_at
-                ? `Last saved ${new Date(data.recorded_at).toLocaleString()}`
+                ? `Last saved ${parseServerDate(data.recorded_at).toLocaleString()}`
                 : "Not yet saved"}
             </p>
             <Button type="submit" disabled={mutation.isPending || isLoading}>

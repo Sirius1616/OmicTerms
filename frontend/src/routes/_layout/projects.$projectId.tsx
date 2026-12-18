@@ -62,10 +62,12 @@ function CreateEntityDialog({
       }
       await hierarchyApi.createSample(parentId!, name)
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["project-tree"] })
-      queryClient.invalidateQueries({ queryKey: ["hierarchy"] })
-      queryClient.invalidateQueries({ queryKey: ["projectsTree"] })
+    onSuccess: async () => {
+      // Await the refetch so the new experiment/sample is visible when the
+      // dialog closes, not only after a manual reload (audit #106).
+      await queryClient.invalidateQueries({ queryKey: ["project-tree"] })
+      await queryClient.invalidateQueries({ queryKey: ["hierarchy"] })
+      await queryClient.invalidateQueries({ queryKey: ["projectsTree"] })
       showSuccessToast(
         level === "experiment" ? "Experiment created" : "Sample created",
       )

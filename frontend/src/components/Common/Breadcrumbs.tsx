@@ -11,6 +11,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   "analysis-tools": "Analysis Tools",
   evidence: "Evidence Graph",
   reports: "Reports",
+  findings: "Findings",
   academy: "OmicTerms Academy",
   path: "Learning Path",
   concepts: "Concept Explorer",
@@ -20,7 +21,20 @@ const SEGMENT_LABELS: Record<string, string> = {
   admin: "Admin",
 }
 
-function labelFor(segment: string): string {
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function labelFor(segment: string, previous?: string): string {
+  if (UUID_RE.test(segment)) {
+    // Detail pages show the record name in their own heading; the crumb
+    // names the kind of record instead of a title-cased UUID (audit #106).
+    const kind: Record<string, string> = {
+      projects: "Project",
+      documents: "Document",
+      findings: "Finding",
+    }
+    return (previous && kind[previous]) || "Detail"
+  }
   return (
     SEGMENT_LABELS[segment] ??
     segment.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
@@ -39,7 +53,7 @@ export function Breadcrumbs({ className }: { className?: string }) {
   const crumbs = [
     { label: "Home", href: "/" },
     ...segments.map((segment, index) => ({
-      label: labelFor(segment),
+      label: labelFor(segment, segments[index - 1]),
       href: `/${segments.slice(0, index + 1).join("/")}`,
     })),
   ]

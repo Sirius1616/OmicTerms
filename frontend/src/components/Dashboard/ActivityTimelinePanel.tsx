@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button"
 import type { ProvenanceEventPublic } from "@/services/provenance"
 import { provenanceApi } from "@/services/provenance"
+import { parseServerDate } from "@/utils/format"
 
 const MAX_DASHBOARD_EVENTS = 10
 
@@ -41,8 +42,8 @@ export function ActivityTimelinePanel({
         .flatMap((result) => result.data)
         .sort(
           (a, b) =>
-            new Date(b.occurred_at).getTime() -
-            new Date(a.occurred_at).getTime(),
+            parseServerDate(b.occurred_at).getTime() -
+            parseServerDate(a.occurred_at).getTime(),
         )
         .slice(0, MAX_DASHBOARD_EVENTS)
     },

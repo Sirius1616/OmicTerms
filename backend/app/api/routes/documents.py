@@ -2,6 +2,7 @@ import hashlib
 import os
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -474,6 +475,7 @@ def put_document_metadata(
             continue
         setattr(meta, key, value)
     meta.declared_by = current_user.id
+    meta.recorded_at = datetime.now(UTC)
     session.add(meta)
     session.commit()
     session.refresh(meta)
