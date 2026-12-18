@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { loadAllFindings } from "@/hooks/useFindings"
 import { cn } from "@/lib/utils"
 import { documentsApi } from "@/services/documents"
 import { hierarchyApi } from "@/services/hierarchy"
@@ -175,6 +176,14 @@ export function GlobalSearch() {
     staleTime: 5000,
   })
 
+  // Findings across all projects (audit #105) — shares the dashboard cache.
+  const findingsQuery = useQuery({
+    queryKey: ["findings", "all"],
+    queryFn: loadAllFindings,
+    enabled: open && searchReady,
+    staleTime: 5000,
+  })
+
   const trimmed = query.trim()
 
   const results = useMemo(() => {
@@ -231,6 +240,57 @@ export function GlobalSearch() {
             }),
         })
       }
+      const needle = debounced.toLowerCase()
+      for (const project of projectsQuery.data?.data ?? []) {
+        for (const experiment of project.experiments ?? []) {
+          if (experiment.name.toLowerCase().includes(needle)) {
+            items.push({
+              key: `experiment:${experiment.id}`,
+              title: experiment.name,
+              hint: `Experiment · ${project.name}`,
+              icon: FlaskConical,
+              run: () =>
+                navigate({
+                  to: "/projects/$projectId",
+                  params: { projectId: project.id },
+                }),
+            })
+          }
+          for (const sample of experiment.samples ?? []) {
+            if (sample.name.toLowerCase().includes(needle)) {
+              items.push({
+                key: `sample:${sample.id}`,
+                title: sample.name,
+                hint: `Sample · ${project.name} / ${experiment.name}`,
+                icon: FlaskConical,
+                run: () =>
+                  navigate({
+                    to: "/projects/$projectId",
+                    params: { projectId: project.id },
+                  }),
+              })
+            }
+          }
+        }
+      }
+      const findingMatches = (findingsQuery.data ?? []).filter(
+        ({ finding }) =>
+          finding.title.toLowerCase().includes(needle) ||
+          finding.summary.toLowerCase().includes(needle),
+      )
+      for (const { finding, projectName } of findingMatches) {
+        items.push({
+          key: `finding:${finding.id}`,
+          title: finding.title,
+          hint: projectName ? `Findings · ${projectName}` : "Findings",
+          icon: FindingGlyph,
+          run: () =>
+            navigate({
+              to: "/findings/$findingId",
+              params: { findingId: finding.id },
+            }),
+        })
+      }
     }
 
     return items
@@ -240,6 +300,7 @@ export function GlobalSearch() {
     debounced,
     documentsQuery.data,
     projectsQuery.data,
+    findingsQuery.data,
     navigate,
   ])
 
@@ -289,7 +350,8 @@ export function GlobalSearch() {
         <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-lg">
           <DialogTitle className="sr-only">Global search</DialogTitle>
           <DialogDescription className="sr-only">
-            Search pages and data sources across OmicTerms.
+            Search pages, documents, projects, experiments, samples, and
+            findings across OmicTerms.
           </DialogDescription>
           <div className="border-b p-2">
             <Input
@@ -297,7 +359,7 @@ export function GlobalSearch() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder="Search pages and data sources…"
+              placeholder="Search pages, documents, projects, findings…"
               className="border-0 shadow-none focus-visible:ring-0"
             />
           </div>
@@ -307,9 +369,8 @@ export function GlobalSearch() {
                 className="px-2 pb-1 text-[11px] text-muted-foreground"
                 data-testid="search-scope-note"
               >
-                Searching document filenames (server) and projects (locally).
-                Findings, genes, and samples arrive with the evidence graph era
-                (M3).
+                Searching document filenames (server), plus projects,
+                experiments, samples, and findings.
               </p>
             ) : null}
             {results.length === 0 ? (
