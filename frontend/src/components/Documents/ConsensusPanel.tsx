@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
-import { Copy, Dna, Download, MapPin } from "lucide-react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Copy, Dna, Download, History, Link2, MapPin } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { EmptyState } from "@/components/Common/EmptyState"
 import ConsensusHelix from "@/components/Documents/ConsensusHelix"
@@ -7,6 +7,7 @@ import {
   formatConsensusCounts,
   resolveConsensusCounts,
 } from "@/components/Documents/consensusCounts"
+import { appliedVariantKey } from "@/components/Documents/consensusDiff"
 import {
   buildConsensusFasta,
   buildConsensusManifest,
@@ -42,11 +43,14 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import {
+  type AppliedVariant,
   type ConsensusArtifact,
   consensusApi,
   type HetMode,
 } from "@/services/consensus"
+import { findingsApi } from "@/services/findings"
 import type { DocumentPublic } from "@/types/documents"
+import { apiErrorMessage } from "@/utils/errors"
 
 const REASON_EXPLANATIONS: Record<string, string> = {
   symbolic_or_unrepresentable:
@@ -138,6 +142,13 @@ export default function ConsensusPanel({
   const [hetMode, setHetMode] = useState<HetMode>("alt")
   const [formError, setFormError] = useState<string | null>(null)
   const [runId, setRunId] = useState<string | null>(null)
+  // Issue 119: applied-table click highlights/scrolls the track.
+  const [highlight, setHighlight] = useState<{
+    key: string
+    label: string
+    nonce: number
+  } | null>(null)
+  const queryClient = useQueryClient()
   // Issue 118: the region prefills once from the document's own
   // variants; any manual edit (or chip click) marks it touched and
   // the suggestion never overrides the user afterwards.
@@ -168,6 +179,19 @@ export default function ConsensusPanel({
   })
   const regions = regionsQuery.data ?? null
   const primarySuggestion = regions?.suggestions[0] ?? null
+
+  // Issue 119: past runs for this document, surviving reload. Polls
+  // while any listed run is queued/running so statuses stay honest.
+  const historyQuery = useQuery({
+    queryKey: ["consensus-history", document.id],
+    queryFn: () => consensusApi.listConsensusRuns(document.id),
+    refetchInterval: (query) =>
+      query.state.data?.data.some(
+        (entry) => entry.status === "queued" || entry.status === "running",
+      )
+        ? 1500
+        : false,
+  })
 
   useEffect(() => {
     if (primarySuggestion && !regionTouched.current) {
@@ -236,6 +260,9 @@ export default function ConsensusPanel({
     onSuccess: (queued) => {
       setFormError(null)
       setRunId(queued.id)
+      void queryClient.invalidateQueries({
+        queryKey: ["consensus-history", document.id],
+      })
     },
     onError: (error) => {
       const detail =
@@ -450,6 +477,17 @@ export default function ConsensusPanel({
         </CardContent>
       </Card>
 
+      <RunHistoryPanel
+        history={historyQuery.data ?? null}
+        isPending={historyQuery.isPending}
+        isError={historyQuery.isError}
+        currentRunId={runId}
+        onLoad={(loadedRunId) => {
+          setHighlight(null)
+          setRunId(loadedRunId)
+        }}
+      />
+
       {currentRun ? (
         <Card>
           <CardHeader>
@@ -500,7 +538,20 @@ export default function ConsensusPanel({
         />
       ) : artifact ? (
         <>
-          <GenomicsTrack artifact={artifact} />
+          <p
+            className="sr-only"
+            role="status"
+            data-testid="consensus-highlight-status"
+          >
+            {highlight
+              ? `Showing applied variant ${highlight.label} in the sequence track.`
+              : ""}
+          </p>
+          <GenomicsTrack
+            artifact={artifact}
+            highlightedVariantKey={highlight?.key ?? null}
+            highlightNonce={highlight?.nonce ?? 0}
+          />
           <ConsensusHelix artifact={artifact} />
           <ConsensusExportPanel
             artifact={artifact}
@@ -513,7 +564,23 @@ export default function ConsensusPanel({
           <AppliedVariantsPanel
             key={`applied-${runId ?? "none"}`}
             artifact={artifact}
+            highlightedVariantKey={highlight?.key ?? null}
+            onSelectVariant={(entry) =>
+              setHighlight((previous) => ({
+                key: appliedVariantKey(entry),
+                label: `${displayChrom(entry.chrom)}:${entry.pos} ${entry.ref} to ${entry.alt}`,
+                nonce: (previous?.nonce ?? 0) + 1,
+              }))
+            }
           />
+          {currentRun?.status === "succeeded" ? (
+            <AttachEvidencePanel
+              key={`attach-${currentRun.id}`}
+              runId={currentRun.id}
+              projectId={currentRun.project_id}
+              artifact={artifact}
+            />
+          ) : null}
           <SkippedVariantsPanel
             key={`skipped-${runId ?? "none"}`}
             artifact={artifact}
@@ -727,7 +794,15 @@ function displayChrom(chrom: string): string {
 // REF→ALT whenever het rendering changed what was spliced in.
 const APPLIED_PAGE_SIZE = 50
 
-function AppliedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
+function AppliedVariantsPanel({
+  artifact,
+  highlightedVariantKey,
+  onSelectVariant,
+}: {
+  artifact: ConsensusArtifact
+  highlightedVariantKey: string | null
+  onSelectVariant: (entry: AppliedVariant) => void
+}) {
   const [visibleCount, setVisibleCount] = useState(APPLIED_PAGE_SIZE)
   const visible = artifact.applied.slice(0, visibleCount)
   const remaining = artifact.applied.length - visible.length
@@ -737,6 +812,8 @@ function AppliedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
         <CardTitle>Applied variants</CardTitle>
         <CardDescription>
           Records the consensus applied onto the reference, in position order.
+          Select a position to highlight it in the sequence track (switch the
+          track to Diff for the aligned view).
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
@@ -767,9 +844,31 @@ function AppliedVariantsPanel({ artifact }: { artifact: ConsensusArtifact }) {
                   <TableRow
                     key={`${entry.line}-${entry.pos}`}
                     data-testid="applied-variant-row"
+                    data-highlighted={
+                      highlightedVariantKey === appliedVariantKey(entry)
+                        ? "true"
+                        : undefined
+                    }
+                    className={
+                      highlightedVariantKey === appliedVariantKey(entry)
+                        ? "bg-primary/10"
+                        : undefined
+                    }
                   >
                     <TableCell className="font-mono text-xs">
-                      {displayChrom(entry.chrom)}:{entry.pos}
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 font-mono text-xs"
+                        aria-pressed={
+                          highlightedVariantKey === appliedVariantKey(entry)
+                        }
+                        aria-label={`Show ${displayChrom(entry.chrom)}:${entry.pos} ${entry.ref} to ${entry.alt} in the sequence track`}
+                        onClick={() => onSelectVariant(entry)}
+                        data-testid="applied-variant-locate"
+                      >
+                        {displayChrom(entry.chrom)}:{entry.pos}
+                      </Button>
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {entry.ref}→{entry.alt}
@@ -951,6 +1050,339 @@ function ConsensusExportPanel({
             </span>
           ) : null}
         </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+// Issue 119: past consensus runs for this document. The list comes
+// from the server (survives reload), polls while a run is
+// queued/running, and loading a succeeded run reuses the same
+// run/artifact queries as a freshly queued run.
+type ConsensusHistory = Awaited<
+  ReturnType<typeof consensusApi.listConsensusRuns>
+>
+type ConsensusHistoryRun = ConsensusHistory["data"][number]
+
+function historyRunSummary(run: ConsensusHistoryRun): string {
+  const params = (run.parameters ?? {}) as Record<string, unknown>
+  const parts: string[] = []
+  if (typeof params.chrom === "string" && params.start && params.end) {
+    parts.push(`${params.chrom}:${params.start}-${params.end}`)
+  }
+  if (typeof params.genome === "string") parts.push(params.genome)
+  if (typeof params.sample === "string") {
+    parts.push(
+      params.sample === "union"
+        ? "union of all samples (synthetic)"
+        : `sample ${params.sample}`,
+    )
+  } else if (params.sample === null) {
+    parts.push("sites-only")
+  }
+  if (typeof params.het_mode === "string") {
+    parts.push(`het ${params.het_mode}`)
+  }
+  if (params.include_filtered === true) parts.push("includes FILTER failures")
+  const counts = runCountsOf(run)
+  if (counts) parts.push(formatConsensusCounts(counts))
+  return parts.join(" · ")
+}
+
+function RunHistoryPanel({
+  history,
+  isPending,
+  isError,
+  currentRunId,
+  onLoad,
+}: {
+  history: ConsensusHistory | null
+  isPending: boolean
+  isError: boolean
+  currentRunId: string | null
+  onLoad: (runId: string) => void
+}) {
+  return (
+    <Card data-testid="consensus-history-panel">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <History className="size-4 text-primary" />
+          Past consensus runs
+        </CardTitle>
+        <CardDescription>
+          Every consensus run for this document, newest first. Load a succeeded
+          run to view its sequence again.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {isPending ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="consensus-history-loading"
+          >
+            Loading past runs…
+          </p>
+        ) : isError || !history ? (
+          <p
+            className="text-sm text-destructive"
+            data-testid="consensus-history-error"
+          >
+            Past runs could not be loaded.
+          </p>
+        ) : history.data.length === 0 ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="consensus-history-empty"
+          >
+            No consensus runs yet for this document — reconstruct a region above
+            and it will appear here.
+          </p>
+        ) : (
+          <>
+            {history.data.map((entry) => (
+              <div
+                key={entry.id}
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-sm"
+                data-testid="consensus-history-row"
+                aria-current={entry.id === currentRunId ? "true" : undefined}
+              >
+                <Badge
+                  variant={STATUS_VARIANTS[entry.status] ?? "outline"}
+                  data-testid="consensus-history-status"
+                >
+                  {entry.status}
+                </Badge>
+                <span className="font-mono text-xs">
+                  {historyRunSummary(entry) || "consensus run"}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {new Date(entry.created_at).toLocaleString()}
+                </span>
+                {entry.status === "failed" && entry.notes ? (
+                  <span className="text-xs text-destructive">
+                    {entry.notes}
+                  </span>
+                ) : null}
+                <span className="ml-auto">
+                  <Button
+                    variant={
+                      entry.id === currentRunId ? "secondary" : "outline"
+                    }
+                    size="sm"
+                    disabled={entry.id === currentRunId}
+                    onClick={() => onLoad(entry.id)}
+                    data-testid="consensus-history-load"
+                  >
+                    {entry.id === currentRunId
+                      ? "Loaded"
+                      : entry.status === "succeeded"
+                        ? "Load"
+                        : "View"}
+                  </Button>
+                </span>
+              </div>
+            ))}
+            {history.count > history.data.length ? (
+              <p className="text-xs text-muted-foreground">
+                Showing the {history.data.length} most recent of {history.count}{" "}
+                runs.
+              </p>
+            ) : null}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// Issue 119: attach the loaded succeeded consensus run as evidence on
+// a finding in the same project, through the existing findings API
+// (run targets already resolve there; the create-finding form offers
+// succeeded runs the same way). Published findings are frozen
+// server-side, so they are listed but not selectable.
+type EvidenceRole = "primary" | "supporting" | "contradicting"
+
+function AttachEvidencePanel({
+  runId,
+  projectId,
+  artifact,
+}: {
+  runId: string
+  projectId: string
+  artifact: ConsensusArtifact
+}) {
+  const queryClient = useQueryClient()
+  const [findingId, setFindingId] = useState<string | null>(null)
+  const [role, setRole] = useState<EvidenceRole>("supporting")
+  const [feedback, setFeedback] = useState<{
+    kind: "success" | "error"
+    text: string
+  } | null>(null)
+
+  const findingsQuery = useQuery({
+    queryKey: ["consensus-attach-findings", projectId],
+    queryFn: () => findingsApi.listProjectFindings(projectId),
+  })
+  const findings = findingsQuery.data?.data ?? []
+  const selectedFinding =
+    findings.find((finding) => finding.id === findingId) ?? null
+  const alreadyAttached = Boolean(
+    selectedFinding?.evidence?.some(
+      (evidence) =>
+        evidence.target_type === "run" && evidence.target_id === runId,
+    ),
+  )
+
+  const attach = useMutation({
+    mutationFn: () => {
+      if (!selectedFinding) throw new Error("Choose a finding first")
+      return findingsApi.addEvidence(selectedFinding.id, {
+        target_type: "run",
+        target_id: runId,
+        role,
+        quote_or_field: {
+          field: "consensus_sequence",
+          region: `${artifact.params.chrom}:${artifact.params.start}-${artifact.params.end}`,
+          genome: artifact.params.genome,
+          sample: artifact.params.sample ?? null,
+          het_mode: artifact.params.het_mode ?? null,
+          consensus_sequence_sha256: artifact.consensus_sequence_sha256 ?? null,
+          applied: artifact.counts.applied,
+          skipped_in_region:
+            artifact.counts.skipped_in_region ?? artifact.counts.skipped,
+        },
+      })
+    },
+    onSuccess: () => {
+      setFeedback({
+        kind: "success",
+        text: `Attached this consensus run as ${role} evidence on “${selectedFinding?.title}”.`,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: ["consensus-attach-findings", projectId],
+      })
+    },
+    onError: (error) => {
+      setFeedback({ kind: "error", text: apiErrorMessage(error) })
+    },
+  })
+
+  return (
+    <Card data-testid="consensus-attach-panel">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Link2 className="size-4 text-primary" />
+          Attach as finding evidence
+        </CardTitle>
+        <CardDescription>
+          Cite this succeeded consensus run ({artifact.params.chrom}:
+          {artifact.params.start}-{artifact.params.end}) as evidence on a
+          finding in this project.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {findingsQuery.isPending ? (
+          <p className="text-sm text-muted-foreground">Loading findings…</p>
+        ) : findingsQuery.isError ? (
+          <p
+            className="text-sm text-destructive"
+            data-testid="consensus-attach-error"
+          >
+            Findings could not be loaded.
+          </p>
+        ) : findings.length === 0 ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="consensus-attach-empty"
+          >
+            No findings in this project yet — create one from the Findings page,
+            then attach this run as its evidence.
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex min-w-64 flex-col gap-2">
+              <Label>Finding</Label>
+              <Select
+                value={findingId ?? undefined}
+                onValueChange={(value) => {
+                  setFindingId(value)
+                  setFeedback(null)
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Finding"
+                  data-testid="consensus-attach-finding"
+                >
+                  <SelectValue placeholder="Choose a finding…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {findings.map((finding) => (
+                    <SelectItem
+                      key={finding.id}
+                      value={finding.id}
+                      disabled={finding.status === "published"}
+                    >
+                      {finding.title} ({finding.status}
+                      {finding.status === "published"
+                        ? " — evidence frozen"
+                        : ""}
+                      )
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label>Role</Label>
+              <Select
+                value={role}
+                onValueChange={(value) => setRole(value as EvidenceRole)}
+              >
+                <SelectTrigger
+                  aria-label="Evidence role"
+                  data-testid="consensus-attach-role"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="primary">primary</SelectItem>
+                  <SelectItem value="supporting">supporting</SelectItem>
+                  <SelectItem value="contradicting">contradicting</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Button
+              onClick={() => attach.mutate()}
+              disabled={!selectedFinding || alreadyAttached || attach.isPending}
+              data-testid="consensus-attach-button"
+            >
+              {attach.isPending ? "Attaching…" : "Attach run as evidence"}
+            </Button>
+          </div>
+        )}
+        {alreadyAttached && !feedback ? (
+          <p
+            className="text-sm text-muted-foreground"
+            role="status"
+            data-testid="consensus-attach-already"
+          >
+            This run is already attached as evidence on “
+            {selectedFinding?.title}”.
+          </p>
+        ) : null}
+        {feedback ? (
+          <p
+            className={
+              feedback.kind === "error"
+                ? "text-sm text-destructive"
+                : "text-sm text-muted-foreground"
+            }
+            role="status"
+            data-testid="consensus-attach-feedback"
+          >
+            {feedback.text}
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   )

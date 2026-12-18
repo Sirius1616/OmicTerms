@@ -6,6 +6,7 @@ import {
   formatConsensusCounts,
   resolveConsensusCounts,
 } from "../src/components/Documents/consensusCounts"
+import { buildConsensusDiff } from "../src/components/Documents/consensusDiff"
 import {
   buildConsensusFasta,
   buildConsensusManifest,
@@ -56,8 +57,9 @@ const CONSENSUS = (() => {
     { pos: 1020, ref: "T", alt: "G" },
     { pos: 3050, ref: "G", alt: "T" },
   ]
-  for (const variant of applied) {
-    chars[variant.pos - REGION_START] = variant.alt
+  for (const [index, variant] of applied.entries()) {
+    // First variant is het rendered as IUPAC R in the artifact below.
+    chars[variant.pos - REGION_START] = index === 0 ? "R" : variant.alt
   }
   return { sequence: chars.join(""), applied }
 })()
@@ -351,17 +353,87 @@ async function mockDocumentAndConsensus(
     samples?: string[]
     regions?: ReturnType<typeof regionsJson>
     regionsDelayMs?: number
+    historyRuns?: ReturnType<typeof runJson>[]
+    findings?: { id: string; title: string; status: string }[]
   },
 ) {
   const sampleNames = options.samples ?? ["S1", "S2"]
   let runCalls = 0
   let consensusPosts = 0
   let lastConsensusBody: Record<string, unknown> | null = null
+  let lastEvidenceBody: Record<string, unknown> | null = null
+  let evidenceAttached = false
   await page.route(/\/api\/v1\//, async (route, request) => {
     const url = new URL(request.url())
     const path = url.pathname
     const _method = request.method()
 
+    if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus/runs`)) {
+      const runs = options.historyRuns ?? []
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          document_id: DOCUMENT_ID,
+          data: runs,
+          count: runs.length,
+        }),
+      })
+    }
+    if (/\/projects\/[^/]+\/findings$/.test(path)) {
+      const findings = (options.findings ?? []).map((finding) => ({
+        id: finding.id,
+        project_id: "c0000000-0000-4000-8000-000000000001",
+        title: finding.title,
+        summary: "Claim summary.",
+        status: finding.status,
+        validation_state: "unvalidated",
+        created_by: null,
+        supersedes_id: null,
+        version: 1,
+        created_at: "2026-12-03T00:00:00Z",
+        updated_at: "2026-12-03T00:00:00Z",
+        evidence: evidenceAttached
+          ? [
+              {
+                id: "e0000000-0000-4000-8000-000000000001",
+                finding_id: finding.id,
+                target_type: "run",
+                target_id: RUN_ID,
+                quote_or_field: lastEvidenceBody?.quote_or_field ?? null,
+                role: lastEvidenceBody?.role ?? "supporting",
+                added_by: null,
+                created_at: "2026-12-03T00:00:00Z",
+                label: "variant-consensus",
+              },
+            ]
+          : [],
+      }))
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ data: findings, count: findings.length }),
+      })
+    }
+    if (/\/findings\/[^/]+\/evidence$/.test(path)) {
+      lastEvidenceBody = request.postDataJSON() as Record<string, unknown>
+      evidenceAttached = true
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "e0000000-0000-4000-8000-000000000001",
+          finding_id: path.split("/")[4],
+          target_type: lastEvidenceBody.target_type,
+          target_id: lastEvidenceBody.target_id,
+          quote_or_field: lastEvidenceBody.quote_or_field ?? null,
+          role: lastEvidenceBody.role,
+          added_by: null,
+          created_at: "2026-12-03T00:00:00Z",
+          label: "variant-consensus",
+        }),
+      })
+    }
     if (path.endsWith(`/documents/${DOCUMENT_ID}/consensus/regions`)) {
       if (options.regionsDelayMs) {
         await new Promise((resolve) =>
@@ -470,6 +542,7 @@ async function mockDocumentAndConsensus(
   return {
     consensusPosts: () => consensusPosts,
     lastConsensusBody: () => lastConsensusBody,
+    lastEvidenceBody: () => lastEvidenceBody,
   }
 }
 
@@ -971,4 +1044,213 @@ test("consensus: no variants shows the empty suggestion state", async ({
     "No variant records in this document",
   )
   await expect(page.getByTestId("consensus-region-suggestion")).toHaveCount(0)
+})
+
+// Issue 119: aligned diff helper — SNV, anchored insertion/deletion
+// gap columns, het IUPAC/mask rendering, and exact consensus
+// reconstruction from the applied list. Pure helper test.
+test("consensus diff aligns SNVs, indels, and het rendering", () => {
+  const regionStart = 101
+  const reference = "ACGTACGTACGT"
+  const applied = [
+    // SNV at 102: C -> T
+    { pos: 102, ref: "C", alt: "T", line: 1 },
+    // Anchored insertion at 105: A -> AGGG (3 inserted bases)
+    { pos: 105, ref: "A", alt: "AGGG", line: 2 },
+    // Anchored deletion at 109: ACGT -> A (3 deleted bases)
+    { pos: 109, ref: "ACGT", alt: "A", line: 3 },
+  ]
+  const diff = buildConsensusDiff(reference, applied, regionStart)
+  expect(diff.consensusSequence).toBe("ATGTAGGGCGTA")
+  expect(diff.changedColumns).toBe(7) // 1 SNV + 3 inserted + 3 deleted
+  const insertions = diff.columns.filter((c) => c.kind === "insertion")
+  expect(insertions.map((c) => c.consensusBase)).toEqual(["G", "G", "G"])
+  expect(insertions.every((c) => c.refBase === null)).toBe(true)
+  // Inserted bases follow the anchor at 105.
+  expect(insertions.every((c) => c.refPos === 105)).toBe(true)
+  const deletions = diff.columns.filter((c) => c.kind === "deletion")
+  expect(deletions.map((c) => c.refBase)).toEqual(["C", "G", "T"])
+  expect(deletions.every((c) => c.consensusBase === null)).toBe(true)
+  expect(deletions.map((c) => c.refPos)).toEqual([110, 111, 112])
+  const substitution = diff.columns.find((c) => c.kind === "substitution")
+  expect(substitution).toMatchObject({
+    refBase: "C",
+    consensusBase: "T",
+    refPos: 102,
+    changed: true,
+  })
+  // Anchor bases align as matches belonging to their variant.
+  expect(diff.variantColumnIndex["2-105"]).toBe(4)
+  expect(diff.columns[4]).toMatchObject({
+    refBase: "A",
+    consensusBase: "A",
+    kind: "match",
+    variantKey: "2-105",
+  })
+  expect(diff.variantColumnIndex["3-109"]).toBe(11)
+
+  // Het IUPAC rendering: the diff shows the rendered code, not ALT.
+  const iupac = buildConsensusDiff(
+    "ACGT",
+    [{ pos: 102, ref: "C", alt: "T", rendered_alt: "Y", line: 1 }],
+    regionStart,
+  )
+  expect(iupac.consensusSequence).toBe("AYGT")
+  expect(iupac.columns[1]).toMatchObject({
+    refBase: "C",
+    consensusBase: "Y",
+    kind: "substitution",
+  })
+
+  // Het mask_n indel: Ns of ALT length, length change preserved.
+  const masked = buildConsensusDiff(
+    "ACGTACGT",
+    [
+      {
+        pos: 102,
+        ref: "CG",
+        alt: "CGTT",
+        rendered_alt: "NNNN",
+        line: 1,
+      },
+    ],
+    regionStart,
+  )
+  expect(masked.consensusSequence).toBe("ANNNNTACGT")
+  expect(masked.columns.filter((c) => c.kind === "insertion")).toHaveLength(2)
+
+  // No applied variants: identity alignment, nothing changed.
+  const identity = buildConsensusDiff(reference, [], regionStart)
+  expect(identity.consensusSequence).toBe(reference)
+  expect(identity.changedColumns).toBe(0)
+})
+
+// Issue 119: run history survives reload (load a past succeeded run
+// without queueing), diff view shows aligned changed bases, applied
+// table click pages/highlights/focuses the track, and the run
+// attaches as finding evidence through the existing API.
+test("consensus: history load, diff view, locate variant, attach evidence", async ({
+  page,
+}) => {
+  const email = `consensus-history-${Date.now()}@example.com`
+  await apiRegister(email)
+  const failedRun = {
+    ...runJson("failed"),
+    id: "a0000000-0000-4000-8000-000000000099",
+    parameters: {
+      chrom: "chr1",
+      start: 1,
+      end: 10,
+      genome: "hg38",
+      sample: "S1",
+      het_mode: "alt",
+      include_filtered: false,
+      document_id: DOCUMENT_ID,
+    },
+  }
+  const mock = await mockDocumentAndConsensus(page, {
+    runStatuses: ["succeeded"],
+    historyRuns: [runJson("succeeded"), failedRun],
+    findings: [
+      {
+        id: "d0000000-0000-4000-8000-000000000001",
+        title: "Consensus carries the call",
+        status: "draft",
+      },
+      {
+        id: "d0000000-0000-4000-8000-000000000002",
+        title: "Published claim",
+        status: "published",
+      },
+    ],
+  })
+
+  await page.goto("/login")
+  await page.getByTestId("email-input").fill(email)
+  await page.getByTestId("password-input").fill(password)
+  await page.getByRole("button", { name: "Log In" }).click()
+  await page.waitForURL("/")
+
+  await page.goto(`/documents/${DOCUMENT_ID}`)
+  const history = page.getByTestId("consensus-history-panel")
+  await expect(history).toBeVisible()
+  await expect(page.getByTestId("consensus-history-row")).toHaveCount(2)
+  await expect(history).toContainText("succeeded")
+  await expect(history).toContainText("failed")
+  await expect(history).toContainText("conflicts")
+  await expect(history).toContainText(
+    "2 applied · 60 skipped in region · 1 outside region",
+  )
+
+  // Load the past succeeded run — no new run is queued.
+  await page.getByTestId("consensus-history-load").first().click()
+  await expect(page.getByTestId("consensus-run-status")).toContainText(
+    "succeeded",
+    { timeout: 15_000 },
+  )
+  expect(mock.consensusPosts()).toBe(0)
+  await expect(page.getByTestId("consensus-track")).toBeVisible()
+  await expect(
+    page.getByTestId("consensus-history-load").first(),
+  ).toContainText("Loaded")
+
+  // Diff view: aligned rows, het IUPAC base in the consensus row,
+  // changed-column summary, no mismatch note for a faithful artifact.
+  await page.getByTestId("diff-view-button").click()
+  await expect(page.getByTestId("diff-view-button")).toHaveClass(/bg-primary/)
+  const diff = page.getByTestId("consensus-diff")
+  await expect(diff).toBeVisible()
+  await expect(page.getByTestId("consensus-diff-summary")).toContainText(
+    "2 changed columns from 2 applied variants",
+  )
+  await expect(page.getByTestId("consensus-diff-summary")).not.toContainText(
+    "does not exactly reproduce",
+  )
+  await expect(page.getByTestId("diff-consensus-row").first()).toContainText(
+    "R",
+  )
+  await expect(page.getByTestId("diff-ref-row").first()).toContainText("T")
+
+  // Clicking the second applied variant pages the track to it,
+  // highlights the row, and focuses its anchor.
+  await page.getByTestId("applied-variant-locate").nth(1).click()
+  await expect(page.getByText(/Page 2 of 2/)).toBeVisible()
+  await expect(page.getByTestId("applied-variant-row").nth(1)).toHaveAttribute(
+    "data-highlighted",
+    "true",
+  )
+  await expect(page.getByTestId("consensus-highlight-status")).toContainText(
+    "chr1:3050",
+  )
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.id ?? ""))
+    .toBe("consensus-variant-anchor-2-3050")
+
+  // Attach the loaded run as supporting evidence on the draft finding.
+  const attachPanel = page.getByTestId("consensus-attach-panel")
+  await expect(attachPanel).toBeVisible()
+  await expect(page.getByTestId("consensus-attach-button")).toBeDisabled()
+  await page.getByTestId("consensus-attach-finding").click()
+  await expect(
+    page.getByRole("option", { name: /Published claim.*evidence frozen/ }),
+  ).toBeDisabled()
+  await page.getByRole("option", { name: /Consensus carries the call/ }).click()
+  await page.getByTestId("consensus-attach-button").click()
+  await expect(page.getByTestId("consensus-attach-feedback")).toContainText(
+    "Attached this consensus run as supporting evidence",
+    { timeout: 15_000 },
+  )
+  expect(mock.lastEvidenceBody()?.target_type).toBe("run")
+  expect(mock.lastEvidenceBody()?.target_id).toBe(RUN_ID)
+  expect(mock.lastEvidenceBody()?.role).toBe("supporting")
+  expect(
+    (mock.lastEvidenceBody()?.quote_or_field as { region?: string })?.region,
+  ).toBe(`chr1:${REGION_START}-${REGION_END}`)
+  // After the refetch the run reads as already attached; no duplicate.
+  await expect(page.getByTestId("consensus-attach-button")).toBeDisabled()
+
+  const results = await new AxeBuilder({ page })
+    .include('[data-testid="consensus-panel"]')
+    .analyze()
+  expect(results.violations).toEqual([])
 })

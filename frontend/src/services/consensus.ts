@@ -2,6 +2,7 @@ import type {
   AnalysisArtifactsPublic,
   AnalysisRunPublic,
   ConsensusRegionsPublic,
+  ConsensusRunsPublic,
   ConsensusSamplesPublic,
   DatasetMetadataPublic,
 } from "@/client"
@@ -166,6 +167,14 @@ export const consensusApi = {
     documentId: string,
   ): Promise<ConsensusRegionsPublic> {
     return ConsensusService.readConsensusRegions({ documentId })
+  },
+
+  /** Past consensus runs for the document, newest first (issue 119). */
+  async listConsensusRuns(
+    documentId: string,
+    limit = 20,
+  ): Promise<ConsensusRunsPublic> {
+    return ConsensusService.listConsensusRuns({ documentId, limit })
   },
 
   async getRun(runId: string): Promise<AnalysisRunPublic> {
