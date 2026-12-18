@@ -163,7 +163,7 @@ def annotate_variants(
                 )
                 resp.raise_for_status()
                 entries = resp.json()
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
             return {
                 "status": "unavailable",
                 "stamp": stamp,
@@ -186,8 +186,11 @@ def annotate_variants(
         with _lock:
             _cache.update(fresh)
     else:
-        with httpx.Client() as client:
-            stamp["ensembl_release"] = _fetch_release(client, assembly)
+        try:
+            with httpx.Client() as client:
+                stamp["ensembl_release"] = _fetch_release(client, assembly)
+        except httpx.InvalidURL:
+            stamp["ensembl_release"] = None
 
     merged = {**cached, **fresh}
     return {
