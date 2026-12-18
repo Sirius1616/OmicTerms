@@ -53,7 +53,7 @@ def test_one_based_inclusive_input_maps_to_zero_based_half_open():
     # reference covers exactly that span, so its first base is position 1001.
     reference = "ACGTACGTAC"  # 10 bp
     records = [_record("7", 1001, "A", "G")]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 1000, 1010, records, "chr7"
     )
     assert not skipped
@@ -69,7 +69,7 @@ def test_snv_mnv_and_anchored_indel_apply():
         _record("7", 3, "GTA", "GTC"),  # MNV
         _record("7", 6, "CGT", "C"),  # anchored deletion of GT
     ]
-    consensus, applied, skipped = classify_and_apply(reference, 0, 10, records, "chr7")
+    consensus, applied, skipped, _out_of_region = classify_and_apply(reference, 0, 10, records, "chr7")
     assert skipped == []
     assert applied == [
         {
@@ -91,11 +91,11 @@ def test_snv_mnv_and_anchored_indel_apply():
 def test_union_gt_any_alt_in_any_sample_applies():
     reference = "AAAAACCCCC"
     het = _record("7", 1, "A", "G", has_gt=True, carries_alt=True)
-    consensus, applied, _ = classify_and_apply(reference, 0, 10, [het], "chr7")
+    consensus, applied, _, _out_of_region = classify_and_apply(reference, 0, 10, [het], "chr7")
     assert applied and consensus.startswith("G")
 
     hom_ref = _record("7", 1, "A", "G", has_gt=True, carries_alt=False)
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, [hom_ref], "chr7"
     )
     assert not applied
@@ -105,7 +105,7 @@ def test_union_gt_any_alt_in_any_sample_applies():
 def test_sites_only_without_genotype_columns_applies_alt():
     reference = "AAAAACCCCC"
     record = _record("7", 1, "A", "G", has_gt=False, carries_alt=True)
-    consensus, applied, _ = classify_and_apply(reference, 0, 10, [record], "chr7")
+    consensus, applied, _, _out_of_region = classify_and_apply(reference, 0, 10, [record], "chr7")
     assert applied and consensus.startswith("G")
 
 
@@ -114,7 +114,7 @@ def test_multi_allelic_and_symbolic_are_skipped():
     multi = _record("7", 1, "A", "T", multi_allelic=True)
     symbolic = _record("7", 5, "C", "<DEL>")
     star = _record("7", 8, "C", "*")
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, [multi, symbolic, star], "chr7"
     )
     assert applied == []
@@ -129,7 +129,7 @@ def test_multi_allelic_and_symbolic_are_skipped():
 def test_ref_mismatch_is_skipped_never_force_applied():
     reference = "AAAAACCCCC"
     record = _record("7", 1, "T", "G")  # reference has A at pos 1
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, [record], "chr7"
     )
     assert applied == []
@@ -140,44 +140,58 @@ def test_ref_mismatch_is_skipped_never_force_applied():
 def test_ref_match_is_case_insensitive():
     reference = "aaaaaccccc"
     record = _record("7", 1, "A", "G")
-    consensus, _applied, _skipped = classify_and_apply(
+    consensus, _applied, _skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, [record], "chr7"
     )
     assert consensus.startswith("G")
 
 
-def test_out_of_region_records_are_skipped_by_reason():
+def test_out_of_region_records_are_counted_not_listed():
+    # Issue 115: fully out-of-region records are counted, never listed —
+    # a real exome VCF must not emit a skip row per record in the file.
     reference = "ACGTACGTAC"  # 1-based positions 5..10 for region [4, 10)
     other_chrom = _record("9", 5, "A", "T")
     before = _record("7", 4, "A", "T")  # ends before the region starts
     after = _record("7", 11, "C", "T")  # starts after the region ends
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, out_of_region = classify_and_apply(
         reference, 4, 10, [other_chrom, before, after], "chr7"
     )
     assert applied == []
     assert consensus == reference
-    assert [entry["reason"] for entry in skipped] == [
-        "not_in_region",
-        "not_in_region",
-        "not_in_region",
-    ]
+    assert skipped == []
+    assert out_of_region == 3
 
 
 def test_straddling_boundary_skips_extends_outside_region():
+    # An edge-overlapping record is region-relevant, so unlike a fully
+    # out-of-region record it stays listed (issue 115 decision).
     reference = "ACGTACGTAC"
     record = _record("7", 5, "GTACGT", "GT")  # span [4, 10) pokes past end0 9
-    _consensus, applied, skipped = classify_and_apply(
+    _consensus, applied, skipped, out_of_region = classify_and_apply(
         reference, 4, 9, [record], "chr7"
     )
     assert applied == []
     assert [entry["reason"] for entry in skipped] == ["extends_outside_region"]
+    assert out_of_region == 0
+
+
+def test_record_overlapping_region_start_is_listed_not_counted():
+    reference = "ACGTACGTAC"
+    # Span [2, 6) overlaps region [4, 10) but starts before it.
+    record = _record("7", 3, "GTAC", "G")
+    _consensus, applied, skipped, out_of_region = classify_and_apply(
+        reference, 4, 10, [record], "chr7"
+    )
+    assert applied == []
+    assert [entry["reason"] for entry in skipped] == ["extends_outside_region"]
+    assert out_of_region == 0
 
 
 def test_overlapping_spans_resolve_deterministically():
     reference = "ACGTACGTAC"
     first = _record("7", 1, "ACG", "TTT", line_number=1)
     second = _record("7", 2, "CGT", "AAA", line_number=2)
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, [second, first], "chr7"  # unsorted input on purpose
     )
     assert [entry["pos"] for entry in applied] == [1]
@@ -275,7 +289,7 @@ def test_insertion_then_snv_applies_at_reference_position():
         _record("7", 2, "C", "CGGG"),  # +3 insertion
         _record("7", 7, "G", "T"),  # downstream SNV
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, records, "chr7"
     )
     assert skipped == []
@@ -290,7 +304,7 @@ def test_deletion_then_snv_applies_at_reference_position():
         _record("7", 2, "CGT", "C"),  # -2 deletion
         _record("7", 7, "G", "T"),
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, records, "chr7"
     )
     assert skipped == []
@@ -305,7 +319,7 @@ def test_deletion_then_insertion_applies_at_reference_position():
         _record("7", 2, "CGT", "C"),  # -2 deletion
         _record("7", 7, "G", "GTTT"),  # +3 insertion downstream
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, records, "chr7"
     )
     assert skipped == []
@@ -321,7 +335,7 @@ def test_snv_insertion_snv_chain():
         _record("7", 3, "G", "GGG"),  # +2 insertion
         _record("7", 8, "T", "A"),
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, records, "chr7"
     )
     assert skipped == []
@@ -338,7 +352,7 @@ def test_multiple_indels_cumulative_shift():
         _record("7", 9, "A", "AGGGG"),  # +4
         _record("7", 10, "C", "T"),  # SNV after net +4 shift
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, records, "chr7"
     )
     assert skipped == []
@@ -356,7 +370,7 @@ def test_coincidental_match_does_not_silently_corrupt_neighbour():
         _record("7", 2, "C", "CT"),  # +1 insertion
         _record("7", 7, "C", "A"),  # SNV: reference pos 7, not pos 6
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 20, records, "chr7"
     )
     assert skipped == []
@@ -372,7 +386,7 @@ def test_ref_check_after_indel_uses_original_reference():
         _record("7", 2, "C", "CGGG"),  # +3 insertion
         _record("7", 7, "A", "T"),  # reference pos 7 is G: genuine mismatch
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, records, "chr7"
     )
     assert [entry["pos"] for entry in applied] == [2]
@@ -447,7 +461,7 @@ def test_tp53_shaped_case_applies_four_of_five():
             carries_alt=False,
         ),
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference,
         region_start - 1,
         region_start - 1 + 1001,
@@ -512,7 +526,7 @@ def test_pass_and_dot_filter_records_apply():
         _record("7", 1, "A", "T", filter_status="PASS"),
         _record("7", 3, "G", "A", filter_status="."),
     ]
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, records, "chr7"
     )
     assert skipped == []
@@ -527,7 +541,7 @@ def test_non_pass_record_skipped_filter_not_pass_by_default():
         variant_id="rs123", qual=5.0, filter_status="LowQual",
         gt=("0/1",), has_gt=True, carries_alt=True,
     )
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, [record], "chr7"
     )
     assert applied == []
@@ -548,7 +562,7 @@ def test_non_pass_record_applies_only_with_include_filtered_opt_in():
         variant_id="rs123", qual=5.0, filter_status="LowQual;strand_bias",
         gt=("0/1", "0/0"), has_gt=True, carries_alt=True,
     )
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         reference, 0, 10, [record], "chr7", include_filtered=True
     )
     assert skipped == []
@@ -600,7 +614,7 @@ def _classify_vcf(text: str, reference: str = "ACGTACGTAC"):
 def test_invalid_alleles_are_skipped_never_spliced(ref, alt):
     reference = "ACGTACGTAC"
     text = _vcf_samples(f"7\t1\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT\t0/1\n")
-    consensus, applied, skipped = _classify_vcf(text, reference)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text, reference)
     assert applied == []
     assert consensus == reference
     assert [entry["reason"] for entry in skipped] == ["invalid_allele"]
@@ -609,7 +623,7 @@ def test_invalid_alleles_are_skipped_never_spliced(ref, alt):
 @pytest.mark.parametrize("alt", ["<DEL>", "*", "."])
 def test_symbolic_alleles_keep_their_specific_reason(alt):
     text = _vcf_samples(f"7\t1\t.\tA\t{alt}\t.\tPASS\t.\tGT\t0/1\n")
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == [
@@ -620,7 +634,7 @@ def test_symbolic_alleles_keep_their_specific_reason(alt):
 def test_alt_containing_n_is_spelled_as_written():
     # Only REF N is unverifiable; an ALT may legitimately spell N.
     text = _vcf_samples("7\t1\t.\tA\tN\t.\tPASS\t.\tGT\t0/1\n")
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert skipped == []
     assert len(applied) == 1
     assert consensus == "NCGTACGTAC"
@@ -638,7 +652,7 @@ def test_alt_containing_n_is_spelled_as_written():
 )
 def test_ref_containing_n_is_unverifiable(reference, ref, alt):
     text = _vcf_samples(f"7\t1\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT\t0/1\n")
-    consensus, applied, skipped = _classify_vcf(text, reference)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text, reference)
     assert applied == []
     assert consensus == reference
     assert [entry["reason"] for entry in skipped] == ["ref_unverifiable"]
@@ -650,7 +664,7 @@ def test_gt_index_past_alt_list_is_invalid_genotype(gt):
     text = _vcf_samples(f"7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t{gt}\n")
     records, _ = parse_vcf_records(text)
     assert records[0].carries_alt is False
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         "ACGTACGTAC", 0, 10, records, "chr7"
     )
     assert applied == []
@@ -662,7 +676,7 @@ def test_gt_index_past_alt_list_is_invalid_genotype(gt):
 @pytest.mark.parametrize("gt", ["A/1", "0/-1", "0//1", "0/²"])
 def test_non_integer_gt_token_is_invalid_genotype(gt):
     text = _vcf_samples(f"7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t{gt}\n")
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["invalid_genotype"]
@@ -674,7 +688,7 @@ def test_one_invalid_sample_skips_record_despite_valid_carrier():
     text = _vcf_samples(
         "7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/2\n", samples=("S1", "S2")
     )
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["invalid_genotype"]
@@ -690,7 +704,7 @@ def test_truncated_first_sample_does_not_hide_carrying_second():
     records, _ = parse_vcf_records(text)
     assert records[0].gt == (".", "0/1")  # truncated sample is missing
     assert records[0].has_gt and records[0].carries_alt
-    consensus, applied, skipped = classify_and_apply(
+    consensus, applied, skipped, _out_of_region = classify_and_apply(
         "ACGTACGTAC", 0, 10, records, "chr7"
     )
     assert skipped == []
@@ -703,7 +717,7 @@ def test_truncated_first_sample_and_hom_ref_second_is_no_alt():
         "7\t1\t.\tA\tG\t.\tPASS\t.\tDP:GT\t30\t30:0/0\n",
         samples=("S1", "S2"),
     )
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["no_alt_genotype"]
@@ -724,7 +738,7 @@ def test_resolvable_multi_allelic_applies_selected_alt(
     gt, expected_alt, expected_consensus
 ):
     text = _vcf_samples(f"7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t{gt}\n")
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert skipped == []
     assert consensus == expected_consensus
     # The applied entry names the selected ALT, not the full ALT list.
@@ -737,7 +751,7 @@ def test_multi_allelic_union_across_samples_selecting_same_alt_applies():
         "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/1\t1/1\n",
         samples=("S1", "S2"),
     )
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert skipped == []
     assert consensus == "GCGTACGTAC"
     assert applied[0]["alt"] == "G"
@@ -746,7 +760,7 @@ def test_multi_allelic_union_across_samples_selecting_same_alt_applies():
         "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/0\t0/2\n",
         samples=("S1", "S2"),
     )
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert skipped == []
     assert consensus == "TCGTACGTAC"
     assert applied[0]["alt"] == "T"
@@ -764,7 +778,7 @@ def test_conflicting_multi_allelic_carriers_are_skipped(gt_columns, samples):
         "7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t" + "\t".join(gt_columns) + "\n",
         samples=samples,
     )
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["multi_allelic"]
@@ -774,7 +788,7 @@ def test_conflicting_multi_allelic_carriers_are_skipped(gt_columns, samples):
 
 def test_sites_only_multi_allelic_is_skipped():
     text = _vcf("7\t1\t.\tA\tG,T\t.\tPASS\t.\n")
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["multi_allelic"]
@@ -782,7 +796,7 @@ def test_sites_only_multi_allelic_is_skipped():
 
 def test_multi_allelic_without_carrier_is_no_alt_genotype():
     text = _vcf_samples("7\t1\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/0\n")
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == ["no_alt_genotype"]
@@ -799,7 +813,50 @@ def test_unselected_invalid_alt_still_skips_record(alts, reason):
     # Every ALT is validated, even one no sample selects: a corrupt ALT
     # list makes the whole record untrustworthy.
     text = _vcf_samples(f"7\t1\t.\tA\t{alts}\t.\tPASS\t.\tGT\t1/1\n")
-    consensus, applied, skipped = _classify_vcf(text)
+    consensus, applied, skipped, _out_of_region = _classify_vcf(text)
     assert applied == []
     assert consensus == "ACGTACGTAC"
     assert [entry["reason"] for entry in skipped] == [reason]
+
+
+# --- Issue 115: skip-list volume on large VCFs ---
+# Out-of-region records are counted, not listed, so the skipped payload
+# stays bounded by the region (<=50 kb) however large the source file is.
+
+
+def test_large_vcf_out_of_region_records_do_not_flood_skipped_list():
+    lines = [
+        "##fileformat=VCFv4.2",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+        "7\t1\t.\tA\tT\t.\tPASS\t.\tGT\t0/1",  # applied
+        "7\t3\t.\tA\tT\t.\tPASS\t.\tGT\t0/1",  # ref_mismatch (ref is G)
+        "7\t9\t.\tACGT\tA\t.\tPASS\t.\tGT\t0/1",  # extends_outside_region
+    ]
+    # 19,997 out-of-region records: other contigs, same contig far away,
+    # and invalid/symbolic alleles far outside (region membership is
+    # decided first, so these are counted too, never listed).
+    for i in range(19_997):
+        if i % 4 == 0:
+            lines.append(f"9\t{100 + i}\t.\tA\tT\t.\tPASS\t.\tGT\t0/1")
+        elif i % 4 == 1:
+            lines.append(f"7\t{1000 + i}\t.\tA\tT\t.\tPASS\t.\tGT\t0/1")
+        elif i % 4 == 2:
+            lines.append(f"7\t{1000 + i}\t.\tA\tXYZ\t.\tPASS\t.\tGT\t0/1")
+        else:
+            lines.append(f"7\t{1000 + i}\t.\tA\t<DEL>\t.\tPASS\t.\tGT\t0/1")
+    records, _ = parse_vcf_records("\n".join(lines) + "\n")
+    assert len(records) == 20_000
+
+    consensus, applied, skipped, out_of_region = classify_and_apply(
+        "ACGTACGTAC", 0, 10, records, "chr7"
+    )
+    assert [entry["pos"] for entry in applied] == [1]
+    assert consensus == "TCGTACGTAC"
+    # Bounded: only the two in-region skips are listed.
+    assert [(entry["pos"], entry["reason"]) for entry in skipped] == [
+        (3, "ref_mismatch"),
+        (9, "extends_outside_region"),
+    ]
+    assert out_of_region == 19_997
+    # Every record is accounted for exactly once.
+    assert len(records) == len(applied) + len(skipped) + out_of_region
