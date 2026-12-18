@@ -238,6 +238,9 @@ def test_consensus_run_succeeds_end_to_end(
     assert payload["reference_sequence_sha256"] == hashlib.sha256(
         REFERENCE_30BP.encode("utf-8")
     ).hexdigest()
+    # Issue 118: input document provenance for the export manifest.
+    assert payload["params"]["document_id"] == document["id"]
+    assert payload["params"]["document_sha256"] == document["sha256"]
     assert (
         payload["reference"]["sequence_sha256"]
         == payload["reference_sequence_sha256"]
@@ -915,3 +918,100 @@ def test_consensus_sites_only_preserved_and_sample_request_refused(
         )
         assert refused.status_code == 422, refused.text
         assert "sites-only" in refused.json()["detail"]
+
+
+# --- Issue 118: variant-aware region suggestions endpoint ---
+
+
+def _vcf_clustered() -> bytes:
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr17,length=83257441>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+        "chr17\t7676600\t.\tA\tG\t60\tPASS\t.\tGT\t0/1",
+        "chr17\t7676800\t.\tA\tATTTT\t60\tPASS\t.\tGT\t0/1",
+        "17\t7677000\t.\tACG\tA\t60\tPASS\t.\tGT\t0/1",
+        "chr1\t5000\t.\tA\tG\t60\tPASS\t.\tGT\t0/1",
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def test_consensus_regions_suggests_cluster_from_document_variants(
+    upload_env, client, session
+):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+    document = _upload_variants(client, owner, sample_id, _vcf_clustered())
+
+    response = client.get(
+        f"/api/v1/documents/{document['id']}/consensus/regions", headers=owner
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["document_id"] == document["id"]
+    assert body["total_variants"] == 4
+    assert body["first_variant"] == {"chrom": "chr17", "pos": 7676600}
+    assert body["contigs"][0] == {
+        "chrom": "chr17",
+        "variant_count": 3,
+        "first_pos": 7676600,
+        "last_pos": 7677000,
+    }
+    assert body["region_cap_bp"] == 50_000
+    primary = body["suggestions"][0]
+    assert primary["kind"] == "densest_cluster"
+    assert (primary["chrom"], primary["start"], primary["end"]) == (
+        "chr17",
+        7676100,
+        7677502,
+    )
+    assert primary["variant_count"] == 3
+    # The lone chr1 variant is offered as a further suggestion.
+    assert any(s["chrom"] == "chr1" for s in body["suggestions"][1:])
+
+    # Ownership matches the consensus run endpoint: 404 cross-user.
+    intruder_email = _email("intruder")
+    from tests.utils.user import create_user, login_headers
+
+    create_user(session, intruder_email)
+    intruder = login_headers(client, intruder_email)
+    assert (
+        client.get(
+            f"/api/v1/documents/{document['id']}/consensus/regions",
+            headers=intruder,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/documents/{document['id']}/consensus/regions"
+        ).status_code
+        in (401, 403)
+    )
+
+
+def test_consensus_regions_gzipped_and_no_variants(upload_env, client, session):
+    owner = _owner(client, session)
+    sample_id = _make_sample(client, owner)
+
+    gzipped = _upload_variants(
+        client, owner, sample_id, gzip.compress(_vcf_clustered())
+    )
+    body = client.get(
+        f"/api/v1/documents/{gzipped['id']}/consensus/regions", headers=owner
+    ).json()
+    assert body["total_variants"] == 4
+    assert body["suggestions"][0]["chrom"] == "chr17"
+
+    header_only = (
+        b"##fileformat=VCFv4.2\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+    )
+    empty = _upload_variants(client, owner, sample_id, header_only)
+    body = client.get(
+        f"/api/v1/documents/{empty['id']}/consensus/regions", headers=owner
+    ).json()
+    assert body["total_variants"] == 0
+    assert body["contigs"] == []
+    assert body["first_variant"] is None
+    assert body["suggestions"] == []

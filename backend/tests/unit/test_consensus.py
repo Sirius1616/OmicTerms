@@ -14,10 +14,12 @@ from app.services.consensus import (
     VariantRecord,
     classify_and_apply,
     normalize_chrom,
+    parse_vcf_positions,
     parse_vcf_records,
     parse_vcf_sample_names,
     resolve_genome,
     resolve_sample_selection,
+    suggest_variant_regions,
     validate_region,
 )
 
@@ -1128,3 +1130,116 @@ def test_invalid_het_mode_refuses():
     text = _vcf_samples("7\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n")
     with pytest.raises(ConsensusInputError, match="Invalid het_mode"):
         _classify_vcf(text, het_mode="phased")
+
+
+# --- Issue 118: variant-aware region suggestions ---
+
+
+def test_parse_vcf_positions_reads_chrom_pos_and_ref_span_only():
+    text = _vcf(
+        "chr17\t7676600\trs1\tA\tG\t60\tPASS\t.\n"
+        "17\t7676800\t.\tACGT\tA\t.\tLowQual\t.\n"
+    )
+    assert parse_vcf_positions(text) == [
+        ("chr17", 7676600, 7676600),
+        ("17", 7676800, 7676803),
+    ]
+
+
+def test_parse_vcf_positions_refuses_malformed_rows():
+    with pytest.raises(ConsensusInputError, match="POS is not an integer"):
+        parse_vcf_positions(_vcf("7\tx\t.\tA\tG\t.\tPASS\t.\n"))
+    with pytest.raises(ConsensusInputError, match="POS must be"):
+        parse_vcf_positions(_vcf("7\t0\t.\tA\tG\t.\tPASS\t.\n"))
+    with pytest.raises(ConsensusInputError, match="before a #CHROM"):
+        parse_vcf_positions("7\t1\t.\tA\tG\t.\tPASS\t.\n")
+
+
+def test_region_suggestions_densest_cluster_is_primary():
+    # TP53-shaped cluster on chr17 plus a lone chr1 variant: the panel
+    # must prefill the cluster, padded by 500 bp each side.
+    positions = [
+        ("chr1", 5000, 5000),
+        ("chr17", 7676600, 7676600),
+        ("17", 7676800, 7676800),
+        ("chr17", 7677000, 7677002),
+        ("chr17", 7677200, 7677200),
+    ]
+    result = suggest_variant_regions(positions, cap=50_000)
+    assert result["total_variants"] == 5
+    assert result["first_variant"] == {"chrom": "chr1", "pos": 5000}
+    assert result["contigs"][0] == {
+        "chrom": "chr17",
+        "variant_count": 4,
+        "first_pos": 7676600,
+        "last_pos": 7677200,
+    }
+    primary = result["suggestions"][0]
+    assert primary["kind"] == "densest_cluster"
+    assert (primary["chrom"], primary["start"], primary["end"]) == (
+        "chr17",
+        7676100,
+        7677700,
+    )
+    assert primary["variant_count"] == 4
+    # The chr17 span equals the cluster here, so it deduplicates; the
+    # other contig's cluster is offered as a chip.
+    assert [s["chrom"] for s in result["suggestions"]] == ["chr17", "chr1"]
+    assert result["suggestions"][1]["start"] == 4500
+    assert result["suggestions"][1]["end"] == 5500
+
+
+def test_region_suggestions_cap_span_and_pick_densest_window():
+    # Variants spread over 200 kb with one dense trio: the densest
+    # window wins, and the full-span suggestion caps at 50 kb from the
+    # first variant (padded).
+    positions = [("chr2", 100_000, 100_000), ("chr2", 150_000, 150_000)]
+    positions += [("chr2", pos, pos) for pos in (200_000, 200_100, 200_200)]
+    positions.append(("chr2", 300_000, 300_000))
+    result = suggest_variant_regions(positions, cap=50_000)
+    primary, span = result["suggestions"][:2]
+    assert primary["kind"] == "densest_cluster"
+    assert (primary["start"], primary["end"]) == (199_500, 200_700)
+    assert primary["variant_count"] == 3
+    assert span["kind"] == "variant_span_capped"
+    assert (span["start"], span["end"]) == (99_500, 149_499)
+    assert span["end"] - span["start"] + 1 == 50_000
+
+
+def test_region_suggestions_clamp_to_contig_start_and_length():
+    positions = [("chrM", 10, 10), ("chrM", 16_500, 16_500)]
+    result = suggest_variant_regions(
+        positions, cap=50_000, contig_lengths={"M": 16_569}
+    )
+    # Both variants fit one window; padding clamps at 1 and at the
+    # contig length instead of running past either end. The span
+    # suggestion is then identical and deduplicates away.
+    assert len(result["suggestions"]) == 1
+    primary = result["suggestions"][0]
+    assert (primary["start"], primary["end"]) == (1, 16_569)
+
+    single = suggest_variant_regions([("chr1", 10, 10)], cap=50_000)
+    assert (single["suggestions"][0]["start"], single["suggestions"][0]["end"]) == (
+        1,
+        510,
+    )
+
+
+def test_region_suggestions_no_variants_and_unsupported_contigs():
+    empty = suggest_variant_regions([], cap=50_000)
+    assert empty["total_variants"] == 0
+    assert empty["contigs"] == []
+    assert empty["first_variant"] is None
+    assert empty["suggestions"] == []
+
+    # Unsupported contigs are counted and listed, never suggested.
+    result = suggest_variant_regions(
+        [("chrUn_gl000220", 100, 100), ("GL000195.1", 200, 200)],
+        cap=50_000,
+    )
+    assert result["total_variants"] == 2
+    assert result["suggestions"] == []
+    assert {c["chrom"] for c in result["contigs"]} == {
+        "chrUn_gl000220",
+        "GL000195.1",
+    }
