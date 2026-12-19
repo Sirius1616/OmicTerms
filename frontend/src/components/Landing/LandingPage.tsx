@@ -32,7 +32,7 @@ import { Logo } from "@/components/Common/Logo"
 import { HeroHelix } from "@/components/Dashboard/HeroHelix"
 import { Button } from "@/components/ui/button"
 
-const DEMO_URL = "/demo.mp4"
+const DEMO_URL = "/demo-walkthrough-2026-12-18.mp4"
 const REPO_URL = "https://github.com/Sirius1616/OmicTerms"
 
 const WORKFLOW = [
