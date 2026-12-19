@@ -33,7 +33,7 @@ from app.models import (
     Project,
     Sample,
 )
-from app.services import consensus, runs, variant_badges, vep
+from app.services import consensus, protein_evidence, runs, variant_badges, vep
 
 router = APIRouter(tags=["consensus"])
 
@@ -467,5 +467,23 @@ def evidence_consensus_variants(
     with stamps; never a 5xx that blocks the reconstruction view."""
     _owned_variants_document(session, current_user, document_id)
     return variant_badges.annotate_evidence(
+        body.assembly, [v.model_dump() for v in body.variants]
+    )
+
+
+@router.post("/documents/{document_id}/consensus/protein")
+def protein_consensus_variants(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+    body: EvidenceRequest,
+) -> dict[str, Any]:
+    """Protein domain/structure evidence for applied variants
+    (Story 67-C, issue 90): UniProt features + AlphaFold pLDDT,
+    link-out only, no embedded 3D. Non-missense variants return
+    explicit ``not_applicable``; each source degrades independently
+    with stamps; never a 5xx that blocks the reconstruction view."""
+    _owned_variants_document(session, current_user, document_id)
+    return protein_evidence.annotate_protein(
         body.assembly, [v.model_dump() for v in body.variants]
     )

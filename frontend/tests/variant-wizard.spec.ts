@@ -110,3 +110,48 @@ test("wizard: common benign allele argues against impact", () => {
     true,
   )
 })
+
+test("wizard: 67-C domain Sage argument, low pLDDT skeptic, n/a silent", () => {
+  const protein = {
+    chrom: "17",
+    pos: 7675088,
+    ref: "C",
+    alt: "T",
+    status: "ok",
+    residue: 175,
+    uniprot_accession: "P04637",
+    uniprot: {
+      status: "ok",
+      features: [{ type: "DNA binding", start: 102, end: 292 }],
+    },
+    alphafold: {
+      status: "ok",
+      residue_plddt: 96.62,
+      residue_plddt_band: "very_high",
+    },
+  }
+  const arg = buildWizardArgument(variant, annotation, evidence, protein)
+  expect(
+    arg.sage.some(
+      (b) => b.source === "UniProt" && b.text.includes("DNA binding 102"),
+    ),
+  ).toBe(true)
+  expect(arg.skeptic.some((b) => b.source === "AlphaFold DB")).toBe(false)
+
+  const low = buildWizardArgument(variant, annotation, evidence, {
+    ...protein,
+    alphafold: { status: "ok", residue_plddt: 55.0, residue_plddt_band: "low" },
+  })
+  expect(low.skeptic.some((b) => b.source === "AlphaFold DB")).toBe(true)
+
+  const na = buildWizardArgument(variant, annotation, evidence, {
+    chrom: "17",
+    pos: 7677200,
+    ref: "T",
+    alt: "G",
+    status: "not_applicable",
+  })
+  const base = buildWizardArgument(variant, annotation, evidence)
+  expect(na.sage.length).toBe(base.sage.length)
+  expect(na.gaps.length).toBe(base.gaps.length)
+})
