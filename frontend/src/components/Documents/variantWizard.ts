@@ -1,5 +1,6 @@
 import type { AnnotationResult } from "@/components/Documents/ConsequencePanel"
 import type { EvidenceResult } from "@/components/Documents/EvidencePanel"
+import type { ProteinResult } from "@/components/Documents/ProteinPanel"
 import type { AppliedVariant } from "@/services/consensus"
 
 /** The Variant Wizard v1 (issue 137): deterministic rule-based
@@ -50,6 +51,7 @@ export function buildWizardArgument(
   variant: AppliedVariant,
   annotation: AnnotationResult | null,
   evidence: EvidenceResult | null,
+  protein?: ProteinResult | null,
 ): WizardArgument {
   const sage: WizardBullet[] = []
   const skeptic: WizardBullet[] = []
@@ -286,6 +288,41 @@ export function buildWizardArgument(
       source: "ESM",
     })
   }
+
+  // --- Protein domain/structure (Story 67-C) ---
+  if (protein && protein.status === "ok") {
+    const features = protein.uniprot?.features ?? []
+    for (const f of features) {
+      sage.push({
+        text: `Residue ${protein.residue} lies in UniProt ${f.type} ${f.start}–${f.end}${f.description ? ` (${f.description})` : ""} of ${protein.uniprot_accession} — an annotated functional region, so a residue change here has a plausible mechanism to test.`,
+        source: "UniProt",
+      })
+    }
+    if (protein.uniprot?.status === "ok" && features.length === 0) {
+      skeptic.push({
+        text: `No annotated UniProt domain, site, or modification overlaps residue ${protein.residue} in ${protein.uniprot_accession} — domain context does not support impact here.`,
+        source: "UniProt",
+      })
+    }
+    const plddt = protein.alphafold?.residue_plddt
+    if (
+      protein.alphafold?.status === "ok" &&
+      plddt !== null &&
+      plddt !== undefined &&
+      plddt < 70
+    ) {
+      skeptic.push({
+        text: `AlphaFold pLDDT at residue ${protein.residue} is ${plddt.toFixed(1)} (${(protein.alphafold.residue_plddt_band ?? "low").replace(/_/g, " ")}) — predicted structure around this residue is low-confidence, so structural arguments are weak here.`,
+        source: "AlphaFold DB",
+      })
+    }
+  } else if (protein && protein.status === "unavailable" && missense) {
+    gaps.push({
+      text: "Protein domain/structure evidence unavailable in this fetch — UniProt/AlphaFold context is unassessed, not absent.",
+      source: "UniProt / AlphaFold DB",
+    })
+  }
+  // not_applicable (non-missense): no bullet — no protein claim exists.
 
   // --- Sample / workspace context (always honest caveats) ---
   if (variant.genotype_class === "het") {

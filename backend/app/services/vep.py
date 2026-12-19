@@ -223,6 +223,9 @@ def _shape(
         "amino_acids": picked.get("amino_acids"),
         "protein_start": picked.get("protein_start"),
         "protein_end": picked.get("protein_end"),
+        # Story 67-C: UniProt mapping for protein evidence.
+        "uniprot_isoform": picked.get("uniprot_isoform"),
+        "swissprot": picked.get("swissprot"),
         # AlphaMissense (issue 133): computational prediction for
         # missense variants only, served by Ensembl VEP under
         # CC BY 4.0 (DeepMind). Absent for non-missense — shown as
@@ -275,6 +278,7 @@ def annotate_variants(
             "CADD": 1,
             "REVEL": 1,
             "SpliceAI": 2 if assembly == "GRCh38" else 1,
+            "uniprot": 1,
         }
         try:
             with httpx.Client() as client:

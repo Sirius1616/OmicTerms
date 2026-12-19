@@ -42,3 +42,33 @@ AlphaMissense source classes); directions are labelled
 computational evidence only; ESM absence is a named gap. Owner
 scientific sign-off is recorded on issue #89 before the issue is
 closed.
+
+## 67-C protein domain and structure
+
+Missense variants map via Ensembl VEP (MANE transcript protein
+position + UniProt accession, `uniprot=1`) to UniProt features
+overlapping the changed residue (domains, DNA-binding/zinc-finger/
+repeat/coiled-coil/motif, active/binding sites, PTMs) and AlphaFold
+DB per-residue pLDDT with published bands (≥90 very high, 70–90
+confident, 50–70 low, <50 very low). The VEP reference amino acid
+must match the UniProt sequence at that residue or feature overlap
+is withheld with a warning (isoform numbering guard). PDB
+cross-reference count/examples attached. Link-out only: no embedded
+3D viewer, no live structure prediction, no binding-affinity claims.
+Non-missense variants are explicit `not_applicable`. UniProt and
+AlphaFold DB are both CC BY 4.0; responses carry retrieval stamps
+and sha256 of the fetched payload; in-process cache by accession;
+CI offline against fixtures in
+`backend/tests/unit/test_protein_evidence.py`. Wizard integration:
+domain overlap is a Sage argument citing UniProt; pLDDT < 70 is a
+Skeptic caveat on structural arguments; non-missense adds no bullet.
+
+## Scientific review (67-C)
+
+Review notes recorded with the 67-C PR: residue mapping is exact
+(VEP MANE protein position, sequence-match guard), feature types are
+restricted to functionally annotated classes (Chain, secondary
+structure, natural-variant and interaction-region features excluded
+to avoid noise/clinical borrowing), pLDDT is labelled predicted
+confidence not measured structure. Owner scientific sign-off is
+recorded on issue #90 before the issue is closed.
