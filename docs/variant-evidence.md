@@ -129,3 +129,55 @@ in-process; retrieval stamps + sha256 recorded. CI offline against
 fixtures in `backend/tests/unit/test_literature_evidence.py`.
 Owner scientific sign-off is recorded on issue #92 before the
 issue is closed; the gated AI remainder stays open.
+
+## 67-F evidence synthesis: conflict & knowledge-gap engine
+
+Deterministic rule table **`67f-rules-1`**
+(`frontend/src/components/Documents/evidenceSynthesis.ts`), rendered
+in the Variant Wizard panel and exportable as a JSON dossier with
+source stamps + rule-table version. Report integration
+(Stories 35/36/39) consumes the dossier shape later. No confidence
+percentage, no combined/weighted score, no verdict, no
+classification. Counts are inventory, not a score.
+
+Item classification (`primary | supporting | contradicting |
+inconclusive`, FindingEvidence role semantics + inconclusive for
+context/uncertainty): coding consequence and ClinVar
+pathogenic/benign assertions are primary/contradicting anchors;
+rarity (AF < 0.01%), deleterious-direction predictors and UniProt
+feature overlap are supporting; common frequency (AF ≥ 1%),
+benign-direction predictors, non-coding consequence and no-feature
+overlap are contradicting; VUS, intermediate frequency, expression
+context and literature presence are inconclusive (context, never
+impact).
+
+Completeness matrix per category — consequence, population,
+clinical, predictors, protein, expression, literature, functional,
+segregation — each `fetched | missing | unavailable |
+not_applicable` with detail + source. Functional and segregation
+are always `missing` in this workspace (nothing held); protein is
+`not_applicable` for non-missense; unavailable is a fetch state,
+never presented as absence.
+
+Conflict rules (each fires independently, cited, never resolved by
+the engine): ClinVar conflicting interpretations; predictor
+discordance (≥1 deleterious- and ≥1 benign-direction); common
+frequency (AF ≥ 1%) vs pathogenic assertion; very-rare coding
+allele vs benign assertion; UniProt domain overlap vs benign
+assertion; pathogenic assertion with no exact-variant literature;
+non-coding consequence vs pathogenic assertion; HIGH-impact
+consequence vs benign assertion; unanimous predictors vs opposite
+ClinVar assertion (both directions); SpliceAI splice-direction
+without a VEP splice term; domain claim where AlphaFold pLDDT
+< 50. Honest empty state: "No conflicts detected among the fetched
+sources" — absence of conflict is not proof of impact.
+
+Next-evidence prioritisation is deterministic rank order, not a
+score: resolve conflicts first, retry unavailable categories, fill
+missing clinical/literature, read listed literature, then
+functional, then segregation. Rule changes are code-reviewed and
+tested (`frontend/tests/evidence-synthesis.spec.ts`, incl.
+synthetic conflict fixtures, R175H zero-conflict and intron
+negative control); bumping rules requires a new rule-table
+version. Owner scientific sign-off is recorded on issue #93
+before the issue is closed.

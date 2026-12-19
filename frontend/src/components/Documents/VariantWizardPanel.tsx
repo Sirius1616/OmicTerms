@@ -1,11 +1,24 @@
 import { useQuery } from "@tanstack/react-query"
-import { Scale, ShieldQuestion, Sparkles, Wand2 } from "lucide-react"
+import {
+  Download,
+  GitCompareArrows,
+  LayoutGrid,
+  ListOrdered,
+  Scale,
+  ShieldQuestion,
+  Sparkles,
+  Wand2,
+} from "lucide-react"
 
 import { fetchAnnotations } from "@/components/Documents/ConsequencePanel"
 import {
   type EvidenceResponse,
   fetchEvidenceForVariants,
 } from "@/components/Documents/EvidencePanel"
+import {
+  buildEvidenceSynthesis,
+  buildSynthesisDossier,
+} from "@/components/Documents/evidenceSynthesis"
 import { fetchLiterature } from "@/components/Documents/LiteraturePanel"
 import { fetchProtein } from "@/components/Documents/ProteinPanel"
 import { fetchTranscriptomics } from "@/components/Documents/TranscriptomicsPanel"
@@ -176,6 +189,37 @@ export default function VariantWizardPanel({
         literature.data?.results[index] ?? null,
       )
 
+  const synthesis = loading
+    ? null
+    : buildEvidenceSynthesis(
+        variant,
+        annotation.data?.results[index] ?? null,
+        evidence.data?.results[index] ?? null,
+        protein.data?.results[index] ?? null,
+        transcriptomics.data?.results[index] ?? null,
+        literature.data?.results[index] ?? null,
+      )
+
+  const downloadDossier = () => {
+    if (!synthesis) return
+    const dossier = buildSynthesisDossier(variant, synthesis, {
+      vep: annotation.data?.stamp ?? null,
+      evidence: evidence.data?.stamps ?? null,
+      protein: protein.data?.stamps ?? null,
+      transcriptomics: transcriptomics.data?.stamps ?? null,
+      literature: literature.data?.stamps ?? null,
+    })
+    const blob = new Blob([JSON.stringify(dossier, null, 2)], {
+      type: "application/json",
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `evidence-synthesis-${variant.chrom}-${variant.pos}-${variant.ref}-${variant.alt}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   return (
     <Card data-testid="variant-wizard-panel">
       <CardHeader>
@@ -277,6 +321,128 @@ export default function VariantWizardPanel({
                   ))}
                 </ul>
               </section>
+            ) : null}
+
+            {synthesis ? (
+              <>
+                <section
+                  aria-label="Evidence conflicts"
+                  className="rounded-lg border border-border/60 px-3 py-3"
+                  data-testid="synthesis-conflicts"
+                >
+                  <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                    <GitCompareArrows className="size-4 text-primary" />
+                    Conflicts ({synthesis.conflicts.length})
+                  </h3>
+                  {synthesis.conflicts.length === 0 ? (
+                    <p
+                      className="text-sm text-muted-foreground"
+                      data-testid="synthesis-conflicts-empty"
+                    >
+                      No conflicts detected among the fetched sources. Absence
+                      of conflict is not proof of impact — it only means the
+                      fetched items do not disagree.
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-2">
+                      {synthesis.conflicts.map((c) => (
+                        <li key={c.id} className="text-sm leading-relaxed">
+                          <strong>{c.title}.</strong> {c.text}{" "}
+                          {c.sources.map((src) => (
+                            <Badge
+                              key={src}
+                              variant="outline"
+                              className="ml-1 align-middle text-[11px]"
+                            >
+                              {src}
+                            </Badge>
+                          ))}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Evidence items: {synthesis.counts.primary} primary ·{" "}
+                    {synthesis.counts.supporting} supporting ·{" "}
+                    {synthesis.counts.contradicting} contradicting ·{" "}
+                    {synthesis.counts.inconclusive} inconclusive. Counts are
+                    inventory, not a score.
+                  </p>
+                </section>
+
+                <section
+                  aria-label="Evidence completeness"
+                  className="rounded-lg border border-border/60 px-3 py-3"
+                  data-testid="synthesis-completeness"
+                >
+                  <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                    <LayoutGrid className="size-4 text-primary" />
+                    Evidence completeness
+                  </h3>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {synthesis.completeness.map((cat) => (
+                      <div
+                        key={cat.category}
+                        className="rounded-md bg-muted/30 px-2 py-2"
+                        data-testid={`completeness-${cat.category}`}
+                      >
+                        <p className="flex items-center justify-between text-sm font-medium">
+                          {cat.label}
+                          <Badge
+                            variant={
+                              cat.status === "fetched" ? "default" : "outline"
+                            }
+                            className="text-[11px]"
+                          >
+                            {cat.status === "not_applicable"
+                              ? "n/a"
+                              : cat.status}
+                          </Badge>
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                          {cat.detail} [{cat.source}]
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section
+                  aria-label="Prioritised next evidence"
+                  data-testid="synthesis-next-evidence"
+                >
+                  <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                    <ListOrdered className="size-4 text-primary" />
+                    Prioritised next evidence
+                  </h3>
+                  <ol className="flex flex-col gap-1 pl-5 text-sm leading-relaxed [list-style:decimal]">
+                    {synthesis.nextEvidence.map((n) => (
+                      <li key={n.rank}>
+                        {n.action}{" "}
+                        <span className="text-muted-foreground">
+                          — {n.rationale}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={downloadDossier}
+                      data-testid="synthesis-download"
+                    >
+                      <Download className="size-4" /> Download synthesis dossier
+                      (JSON)
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      Rule table {synthesis.ruleTableVersion} · research-only ·
+                      no confidence %, no combined score, no verdict.
+                    </span>
+                  </div>
+                </section>
+              </>
             ) : null}
 
             <div
