@@ -35,7 +35,7 @@ test.describe("Public landing page", () => {
       page.getByRole("link", { name: /Watch demo/ }).first(),
     ).toHaveAttribute(
       "href",
-      "https://www.loom.com/share/70930f00456d4da0a04183e5faaa8da9",
+      "/demo.mp4",
     )
     await expect(
       page.getByRole("link", { name: /GitHub/ }).first(),
