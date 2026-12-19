@@ -1059,7 +1059,9 @@ def test_consensus_run_history_lists_document_runs_newest_first(
 
     # A failed run and a legacy run identified only by its input_refs
     # stamp (no document_id parameter) both belong in the history.
-    base_time = datetime(2026, 12, 18, tzinfo=UTC)
+    # Relative to now, not a fixed date: a hard-coded base collided with
+    # the real clock once the calendar reached it (2026-12-19).
+    base_time = datetime.now(UTC) - timedelta(days=1)
     failed = AnalysisRun(
         project_id=uuid.UUID(project_id),
         tool_name="variant-consensus",
