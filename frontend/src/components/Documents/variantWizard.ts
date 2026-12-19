@@ -1,5 +1,6 @@
 import type { AnnotationResult } from "@/components/Documents/ConsequencePanel"
 import type { EvidenceResult } from "@/components/Documents/EvidencePanel"
+import type { LiteratureResult } from "@/components/Documents/LiteraturePanel"
 import type { ProteinResult } from "@/components/Documents/ProteinPanel"
 import type { TranscriptomicsResult } from "@/components/Documents/TranscriptomicsPanel"
 import type { AppliedVariant } from "@/services/consensus"
@@ -54,6 +55,7 @@ export function buildWizardArgument(
   evidence: EvidenceResult | null,
   protein?: ProteinResult | null,
   transcriptomics?: TranscriptomicsResult | null,
+  literature?: LiteratureResult | null,
 ): WizardArgument {
   const sage: WizardBullet[] = []
   const skeptic: WizardBullet[] = []
@@ -357,6 +359,39 @@ export function buildWizardArgument(
       text: "No measured splicing evidence — gene-level expression cannot measure splicing and no junction-level data is held; SpliceAI remains a prediction.",
       source: "Transcriptomics",
     })
+  }
+
+  // --- Literature (Story 67-E): presence is context, never impact ---
+  if (literature && literature.status === "ok") {
+    const litvar = literature.litvar
+    const pubmed = literature.pubmed_exact
+    if (litvar?.status === "ok" || pubmed?.status === "ok") {
+      skeptic.push({
+        text: `Exact-variant literature exists (${litvar?.status === "ok" ? `LitVar ${litvar.rsid ?? ""} lists ${litvar.pmids_count?.toLocaleString()} papers` : "no exact LitVar record"}${pubmed?.status === "ok" ? `; PubMed title/abstract exact-term count ${pubmed.count?.toLocaleString()}` : ""}) — presence is context only: papers were listed, not read, so no functional claim is taken from them here.`,
+        source: "LitVar / PubMed",
+      })
+      gaps.push({
+        text: "Papers not read or summarised — AI summarisation and claim extraction remain gated by AI-infra stories #58/#62/#63, so literature findings are unassessed, not absent.",
+        source: "Literature (67-E gate)",
+      })
+      nextSteps.push(
+        "Read the exact-variant papers listed in the Literature panel (start with functional assays) before treating literature as evidence either way.",
+      )
+    } else if (
+      litvar?.status === "not_observed" ||
+      litvar?.status === "not_applicable" ||
+      pubmed?.status === "not_observed"
+    ) {
+      gaps.push({
+        text: "No exact-variant literature found in LitVar/PubMed for this allele — gene-level papers were not borrowed as variant evidence.",
+        source: "LitVar / PubMed",
+      })
+    } else {
+      gaps.push({
+        text: "Literature lookup unavailable in this fetch — published evidence is unassessed, not absent.",
+        source: "LitVar / PubMed",
+      })
+    }
   }
 
   // --- Sample / workspace context (always honest caveats) ---

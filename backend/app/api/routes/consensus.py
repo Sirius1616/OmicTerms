@@ -35,6 +35,7 @@ from app.models import (
 )
 from app.services import (
     consensus,
+    literature_evidence,
     protein_evidence,
     runs,
     transcriptomics_evidence,
@@ -556,4 +557,22 @@ def transcriptomics_consensus_variants(
         body.assembly,
         [v.model_dump() for v in body.variants],
         _project_expression_documents(session, document),
+    )
+
+
+@router.post("/documents/{document_id}/consensus/literature")
+def literature_consensus_variants(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+    body: EvidenceRequest,
+) -> dict[str, Any]:
+    """Exact-variant literature retrieval (Story 67-E, issue 92),
+    non-LLM slice: LitVar 2 + PubMed counts/citations only. No
+    summarisation or claim extraction — that remains gated by
+    AI-infra stories #58/#62/#63. Gene-level counts are context
+    only, never variant evidence."""
+    _owned_variants_document(session, current_user, document_id)
+    return literature_evidence.annotate_literature(
+        body.assembly, [v.model_dump() for v in body.variants]
     )

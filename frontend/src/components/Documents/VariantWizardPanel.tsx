@@ -6,6 +6,7 @@ import {
   type EvidenceResponse,
   fetchEvidenceForVariants,
 } from "@/components/Documents/EvidencePanel"
+import { fetchLiterature } from "@/components/Documents/LiteraturePanel"
 import { fetchProtein } from "@/components/Documents/ProteinPanel"
 import { fetchTranscriptomics } from "@/components/Documents/TranscriptomicsPanel"
 import {
@@ -138,6 +139,19 @@ export default function VariantWizardPanel({
     retry: 1,
   })
 
+  const literature = useQuery({
+    queryKey: [
+      "consensus-literature",
+      documentId,
+      artifact.consensus_sequence_sha256 ?? artifact.params.start,
+      artifact.applied.length,
+    ],
+    queryFn: () => fetchLiterature(documentId, artifact),
+    enabled: artifact.applied.length > 0,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: 1,
+  })
+
   if (artifact.applied.length === 0) return null
   const index =
     selectedVariantIndex !== null &&
@@ -149,7 +163,8 @@ export default function VariantWizardPanel({
     annotation.isPending ||
     evidence.isPending ||
     protein.isPending ||
-    transcriptomics.isPending
+    transcriptomics.isPending ||
+    literature.isPending
   const argument = loading
     ? null
     : buildWizardArgument(
@@ -158,6 +173,7 @@ export default function VariantWizardPanel({
         evidence.data?.results[index] ?? null,
         protein.data?.results[index] ?? null,
         transcriptomics.data?.results[index] ?? null,
+        literature.data?.results[index] ?? null,
       )
 
   return (

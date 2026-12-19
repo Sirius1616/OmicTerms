@@ -18,6 +18,7 @@ import {
 import { consensusMarkerOffsets } from "@/components/Documents/consensusOffsets"
 import EvidencePanel from "@/components/Documents/EvidencePanel"
 import GenomicsTrack from "@/components/Documents/GenomicsTrack"
+import LiteraturePanel from "@/components/Documents/LiteraturePanel"
 import ProteinPanel from "@/components/Documents/ProteinPanel"
 import TranscriptomicsPanel from "@/components/Documents/TranscriptomicsPanel"
 import VariantWizardPanel from "@/components/Documents/VariantWizardPanel"
@@ -624,6 +625,25 @@ export default function ConsensusPanel({
             }}
           />
           <TranscriptomicsPanel
+            documentId={document.id}
+            artifact={artifact}
+            selectedVariantIndex={(() => {
+              if (selectedOffset === null) return null
+              const idx = consensusMarkerOffsets(
+                artifact.applied,
+                artifact.params.start,
+              ).indexOf(selectedOffset)
+              return idx >= 0 ? idx : null
+            })()}
+            onSelectVariant={(idx) => {
+              const offset = consensusMarkerOffsets(
+                artifact.applied,
+                artifact.params.start,
+              )[idx]
+              if (offset !== undefined) setSelectedOffset(offset)
+            }}
+          />
+          <LiteraturePanel
             documentId={document.id}
             artifact={artifact}
             selectedVariantIndex={(() => {

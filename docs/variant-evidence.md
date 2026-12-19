@@ -106,3 +106,26 @@ population tissue summaries, not sample measurements; own-data
 units are undeclared so no cross-source numeric comparison is
 made; splicing refusal is typed and explicit. Owner scientific
 sign-off is recorded on issue #91 before the issue is closed.
+
+## 67-E literature retrieval (LitVar 2 + PubMed) — non-LLM slice
+
+Exact-variant literature presence only: LitVar 2 record accepted
+only when gene, `p.<short>` name AND genomic position all match the
+variant (position mismatch is a typed refusal); PubMed exact count
+requires gene + variant term (short/long protein change or cDNA
+HGVS) in title/abstract, with top-5 citation metadata (title,
+authors, journal, year, PMID link) and the exact query shown.
+Gene-level PubMed counts are reported separately, labelled context
+only, and never presented as variant evidence. No abstract text is
+reproduced; article copyright remains with publishers/authors.
+**AI gate:** papers are listed, not read or summarised —
+summarisation and claim extraction remain gated by AI-infra stories
+#58/#62/#63 and are labelled as such in the UI. Wizard integration:
+literature presence is a Skeptic context caveat plus a named
+"not read/summarised" gap and a read-the-papers next step; absence
+is a named gap; literature never becomes a Sage impact argument.
+NCBI calls are rate-limited (0.36 s serialised) and cached
+in-process; retrieval stamps + sha256 recorded. CI offline against
+fixtures in `backend/tests/unit/test_literature_evidence.py`.
+Owner scientific sign-off is recorded on issue #92 before the
+issue is closed; the gated AI remainder stays open.
