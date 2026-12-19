@@ -194,3 +194,55 @@ test("wizard: 67-D expression is skeptic context + gaps, never Sage", () => {
   expect(absent.gaps.some((b) => b.source === "GTEx")).toBe(true)
   expect(absent.gaps.some((b) => b.source === "Own RNA-seq")).toBe(true)
 })
+
+test("wizard: 67-E literature is context + gated gap, never Sage", () => {
+  const lit = {
+    chrom: "17",
+    pos: 7675088,
+    ref: "C",
+    alt: "T",
+    status: "ok",
+    gene_symbol: "TP53",
+    litvar: {
+      status: "ok",
+      rsid: "rs28934578",
+      name: "p.R175H",
+      pmids_count: 3097,
+    },
+    pubmed_exact: { status: "ok", count: 138, papers: [] },
+  }
+  const base = buildWizardArgument(variant, annotation, evidence)
+  const arg = buildWizardArgument(
+    variant,
+    annotation,
+    evidence,
+    null,
+    null,
+    lit,
+  )
+  expect(arg.sage.length).toBe(base.sage.length)
+  expect(
+    arg.skeptic.some(
+      (b) => b.source === "LitVar / PubMed" && b.text.includes("presence is context only"),
+    ),
+  ).toBe(true)
+  expect(arg.gaps.some((b) => b.text.includes("not read or summarised"))).toBe(
+    true,
+  )
+  const absent = buildWizardArgument(
+    variant,
+    annotation,
+    evidence,
+    null,
+    null,
+    {
+      ...lit,
+      litvar: { status: "not_observed" },
+      pubmed_exact: { status: "not_observed", count: 0, papers: [] },
+    },
+  )
+  expect(absent.sage.length).toBe(base.sage.length)
+  expect(
+    absent.gaps.some((b) => b.text.includes("No exact-variant literature")),
+  ).toBe(true)
+})
