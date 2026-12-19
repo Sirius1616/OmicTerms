@@ -38,6 +38,52 @@ export type AnnotationResult = {
     am_pathogenicity?: number
     am_class?: string
   } | null
+  predictors?: PredictorPanel | null
+}
+
+export type PredictorPanel = {
+  cadd: {
+    status: string
+    phred?: number | null
+    raw?: number | null
+    direction: string
+    licence?: string
+  }
+  revel: {
+    status: string
+    score?: number | null
+    direction: string
+    licence?: string
+  }
+  alphamissense: {
+    status: string
+    score?: number | null
+    class?: string | null
+    direction: string
+    licence?: string
+  }
+  esm: {
+    status: string
+    score?: number | null
+    direction: string
+    reason?: string
+  }
+  spliceai: {
+    status: string
+    max_delta?: number | null
+    deltas?: Record<string, number | null>
+    symbol?: string | null
+    heuristic?: boolean
+    direction: string
+    licence?: string
+  }
+  agreement: {
+    deleterious_direction: number
+    benign_direction: number
+    indeterminate: number
+    unavailable_or_not_applicable: number
+    concordant: boolean
+  }
 }
 
 export type AnnotationResponse = {

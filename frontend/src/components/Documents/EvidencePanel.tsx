@@ -336,6 +336,60 @@ export default function EvidencePanel({
                           </dd>
                         </>
                       ) : null}
+                      {annotation.data?.results[i]?.predictors ? (
+                        <>
+                          <dt className="text-muted-foreground">
+                            Predictors (67-B)
+                          </dt>
+                          <dd data-testid="predictor-panel">
+                            {(() => {
+                              const p = annotation.data.results[i].predictors
+                              if (!p) return null
+                              const fmt = (
+                                v: number | null | undefined,
+                                digits = 3,
+                              ) =>
+                                v === null || v === undefined
+                                  ? "unavailable"
+                                  : v.toFixed(digits)
+                              return (
+                                <>
+                                  CADD PHRED {fmt(p.cadd.phred, 1)} (
+                                  {p.cadd.direction.replace(/_/g, " ")}) · REVEL{" "}
+                                  {p.revel.status === "not_applicable"
+                                    ? "n/a (not missense)"
+                                    : fmt(p.revel.score)}{" "}
+                                  · AlphaMissense{" "}
+                                  {p.alphamissense.status === "not_applicable"
+                                    ? "n/a (not missense)"
+                                    : fmt(p.alphamissense.score)}{" "}
+                                  · ESM unavailable (no open per-variant API;
+                                  not estimated) · SpliceAI max Δ{" "}
+                                  {fmt(p.spliceai.max_delta, 2)} (
+                                  {p.spliceai.direction.replace(/_/g, " ")},
+                                  heuristic)
+                                  <br />
+                                  Agreement: {p.agreement.deleterious_direction}{" "}
+                                  deleterious-direction,{" "}
+                                  {p.agreement.benign_direction}{" "}
+                                  benign-direction, {p.agreement.indeterminate}{" "}
+                                  indeterminate,{" "}
+                                  {p.agreement.unavailable_or_not_applicable}{" "}
+                                  unavailable/n-a —{" "}
+                                  {p.agreement.concordant
+                                    ? "concordant"
+                                    : "discordant (disagreement shown, not averaged)"}
+                                  . No combined score. CADD/REVEL/SpliceAI via
+                                  Ensembl VEP for non-commercial use;
+                                  AlphaMissense CC BY 4.0. Computational
+                                  predictions only — research annotation, not
+                                  clinical evidence.
+                                </>
+                              )
+                            })()}
+                          </dd>
+                        </>
+                      ) : null}
                     </dl>
                   </div>
                 )
