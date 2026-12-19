@@ -33,10 +33,7 @@ test.describe("Public landing page", () => {
     ).toHaveAttribute("href", "/login")
     await expect(
       page.getByRole("link", { name: /Watch demo/ }).first(),
-    ).toHaveAttribute(
-      "href",
-      "/demo.mp4",
-    )
+    ).toHaveAttribute("href", "/demo.mp4")
     await expect(
       page.getByRole("link", { name: /GitHub/ }).first(),
     ).toHaveAttribute("href", "https://github.com/Sirius1616/OmicTerms")
