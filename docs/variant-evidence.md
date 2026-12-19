@@ -72,3 +72,37 @@ structure, natural-variant and interaction-region features excluded
 to avoid noise/clinical borrowing), pLDDT is labelled predicted
 confidence not measured structure. Owner scientific sign-off is
 recorded on issue #90 before the issue is closed.
+
+## 67-D transcriptomics (GTEx + own RNA-seq)
+
+Gene-level expression context for the VEP-annotated gene. GTEx Portal
+API, dataset `gtex_v8` (GRCh38, GENCODE v26): median TPM by tissue,
+top-5 tissues, range and median-of-medians, retrieval stamp and
+sha256 of the fetched rows; in-process cache by gene symbol; only
+the gene symbol leaves the server. GTEx summary data is open-access;
+cite the GTEx Consortium. GRCh37 variants are refused GTEx context
+(cross-assembly, never silent). Non-coding variants still receive
+gene-level context when a gene is annotated; no gene is explicit
+`not_applicable`. Own RNA-seq: expression documents in the same
+project, exact gene-symbol or Ensembl gene-ID (version-stripped)
+row match behind a compatibility gate — a declared assembly
+conflicting with the variant assembly refuses that document;
+identifier namespace recorded; values shown as uploaded with unit
+undeclared and never compared against GTEx TPM. No expression
+document / no gene row is an explicit gap. Splicing evidence is
+explicitly refused: gene-level counts cannot measure splicing and
+no exon/junction-level data is held. No eQTL or expression→disease
+claims. Wizard integration: GTEx presence is a Skeptic context
+caveat (expression alone does not establish impact; no
+relevant-tissue claim without phenotype), absence is a named gap;
+expression never becomes a Sage impact argument. CI offline
+against fixtures in
+`backend/tests/unit/test_transcriptomics_evidence.py`.
+
+## Scientific review (67-D)
+
+Review notes recorded with the 67-D PR: GTEx medians are
+population tissue summaries, not sample measurements; own-data
+units are undeclared so no cross-source numeric comparison is
+made; splicing refusal is typed and explicit. Owner scientific
+sign-off is recorded on issue #91 before the issue is closed.

@@ -1,6 +1,7 @@
 import type { AnnotationResult } from "@/components/Documents/ConsequencePanel"
 import type { EvidenceResult } from "@/components/Documents/EvidencePanel"
 import type { ProteinResult } from "@/components/Documents/ProteinPanel"
+import type { TranscriptomicsResult } from "@/components/Documents/TranscriptomicsPanel"
 import type { AppliedVariant } from "@/services/consensus"
 
 /** The Variant Wizard v1 (issue 137): deterministic rule-based
@@ -52,6 +53,7 @@ export function buildWizardArgument(
   annotation: AnnotationResult | null,
   evidence: EvidenceResult | null,
   protein?: ProteinResult | null,
+  transcriptomics?: TranscriptomicsResult | null,
 ): WizardArgument {
   const sage: WizardBullet[] = []
   const skeptic: WizardBullet[] = []
@@ -323,6 +325,39 @@ export function buildWizardArgument(
     })
   }
   // not_applicable (non-missense): no bullet — no protein claim exists.
+
+  // --- Transcriptomics (Story 67-D): context only, never impact ---
+  if (transcriptomics && transcriptomics.status === "ok") {
+    const gtex = transcriptomics.gtex
+    if (gtex?.status === "ok") {
+      const top = gtex.top_tissues?.[0]
+      skeptic.push({
+        text: `${transcriptomics.gene_symbol} is expressed across ${gtex.tissue_count} GTEx tissues (median ${gtex.min_median_tpm?.toFixed(1)}–${gtex.max_median_tpm?.toFixed(1)} TPM${top ? `, highest ${top.tissue}` : ""}) — gene expression context only; expression alone does not establish that this variant has impact, and no relevant-tissue claim is made without phenotype context.`,
+        source: "GTEx",
+      })
+    } else if (gtex?.status === "unavailable" || gtex?.status === "refused") {
+      gaps.push({
+        text: `GTEx expression context ${gtex.status} for ${transcriptomics.gene_symbol} — tissue expression is unassessed, not absent.`,
+        source: "GTEx",
+      })
+    } else if (gtex?.status === "not_observed") {
+      gaps.push({
+        text: `No GTEx median expression rows for ${transcriptomics.gene_symbol} — absence is reported, not zero-filled.`,
+        source: "GTEx",
+      })
+    }
+    const own = transcriptomics.own_rnaseq
+    if (own?.status !== "ok") {
+      gaps.push({
+        text: "No own RNA-seq gene row linked in this project — sample-level expression of this gene is unmeasured here.",
+        source: "Own RNA-seq",
+      })
+    }
+    gaps.push({
+      text: "No measured splicing evidence — gene-level expression cannot measure splicing and no junction-level data is held; SpliceAI remains a prediction.",
+      source: "Transcriptomics",
+    })
+  }
 
   // --- Sample / workspace context (always honest caveats) ---
   if (variant.genotype_class === "het") {
