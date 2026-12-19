@@ -155,3 +155,42 @@ test("wizard: 67-C domain Sage argument, low pLDDT skeptic, n/a silent", () => {
   expect(na.sage.length).toBe(base.sage.length)
   expect(na.gaps.length).toBe(base.gaps.length)
 })
+
+test("wizard: 67-D expression is skeptic context + gaps, never Sage", () => {
+  const tx = {
+    chrom: "17",
+    pos: 7675088,
+    ref: "C",
+    alt: "T",
+    status: "ok",
+    gene_symbol: "TP53",
+    gtex: {
+      status: "ok",
+      tissue_count: 54,
+      min_median_tpm: 2.03,
+      max_median_tpm: 72.95,
+      top_tissues: [
+        { tissue: "Cells EBV-transformed lymphocytes", median_tpm: 72.95 },
+      ],
+    },
+    own_rnaseq: { status: "ok" },
+  }
+  const base = buildWizardArgument(variant, annotation, evidence)
+  const arg = buildWizardArgument(variant, annotation, evidence, null, tx)
+  expect(arg.sage.length).toBe(base.sage.length)
+  expect(
+    arg.skeptic.some(
+      (b) => b.source === "GTEx" && b.text.includes("does not establish"),
+    ),
+  ).toBe(true)
+  expect(arg.gaps.some((b) => b.text.includes("measured splicing"))).toBe(true)
+  expect(arg.gaps.some((b) => b.source === "Own RNA-seq")).toBe(false)
+
+  const absent = buildWizardArgument(variant, annotation, evidence, null, {
+    ...tx,
+    gtex: { status: "not_observed" },
+    own_rnaseq: { status: "not_available" },
+  })
+  expect(absent.gaps.some((b) => b.source === "GTEx")).toBe(true)
+  expect(absent.gaps.some((b) => b.source === "Own RNA-seq")).toBe(true)
+})

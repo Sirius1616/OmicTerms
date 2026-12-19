@@ -7,6 +7,7 @@ import {
   fetchEvidenceForVariants,
 } from "@/components/Documents/EvidencePanel"
 import { fetchProtein } from "@/components/Documents/ProteinPanel"
+import { fetchTranscriptomics } from "@/components/Documents/TranscriptomicsPanel"
 import {
   buildWizardArgument,
   type WizardBullet,
@@ -124,6 +125,19 @@ export default function VariantWizardPanel({
     retry: 1,
   })
 
+  const transcriptomics = useQuery({
+    queryKey: [
+      "consensus-transcriptomics",
+      documentId,
+      artifact.consensus_sequence_sha256 ?? artifact.params.start,
+      artifact.applied.length,
+    ],
+    queryFn: () => fetchTranscriptomics(documentId, artifact),
+    enabled: artifact.applied.length > 0,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: 1,
+  })
+
   if (artifact.applied.length === 0) return null
   const index =
     selectedVariantIndex !== null &&
@@ -132,7 +146,10 @@ export default function VariantWizardPanel({
       : 0
   const variant = artifact.applied[index]
   const loading =
-    annotation.isPending || evidence.isPending || protein.isPending
+    annotation.isPending ||
+    evidence.isPending ||
+    protein.isPending ||
+    transcriptomics.isPending
   const argument = loading
     ? null
     : buildWizardArgument(
@@ -140,6 +157,7 @@ export default function VariantWizardPanel({
         annotation.data?.results[index] ?? null,
         evidence.data?.results[index] ?? null,
         protein.data?.results[index] ?? null,
+        transcriptomics.data?.results[index] ?? null,
       )
 
   return (
@@ -269,8 +287,8 @@ export default function VariantWizardPanel({
                 ? evidence.data.stamps.gnomad.dataset_label
                 : "gnomAD (unavailable)"}{" "}
               · ClinVar via NCBI E-utilities · AlphaMissense via Ensembl VEP ·
-              UniProt · AlphaFold DB. Rule-based synthesis over these items
-              only; no new data leaves the server.
+              UniProt · AlphaFold DB · GTEx · own RNA-seq. Rule-based synthesis
+              over these items only; no new data leaves the server.
             </p>
           </>
         ) : null}

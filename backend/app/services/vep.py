@@ -208,6 +208,8 @@ def _shape(
         "status": "ok",
         "most_severe_consequence": entry.get("most_severe_consequence"),
         "gene_symbol": picked.get("gene_symbol"),
+        # Story 67-D: Ensembl gene ID for own-RNA-seq identifier match.
+        "gene_id": picked.get("gene_id"),
         "transcript_id": picked.get("transcript_id"),
         "mane_select": picked.get("mane_select"),
         "canonical": bool(picked.get("canonical")),

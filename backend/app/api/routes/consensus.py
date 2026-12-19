@@ -33,7 +33,14 @@ from app.models import (
     Project,
     Sample,
 )
-from app.services import consensus, protein_evidence, runs, variant_badges, vep
+from app.services import (
+    consensus,
+    protein_evidence,
+    runs,
+    transcriptomics_evidence,
+    variant_badges,
+    vep,
+)
 
 router = APIRouter(tags=["consensus"])
 
@@ -486,4 +493,67 @@ def protein_consensus_variants(
     _owned_variants_document(session, current_user, document_id)
     return protein_evidence.annotate_protein(
         body.assembly, [v.model_dump() for v in body.variants]
+    )
+
+
+def _project_expression_documents(
+    session: Session, document: Document
+) -> list[dict[str, Any]]:
+    """Own RNA-seq inputs (Story 67-D): expression documents in the
+    same project as the variants document, with declared assembly
+    for the compatibility gate. Unreadable files are skipped, never
+    guessed at."""
+    from pathlib import Path
+
+    from app.services.extraction_job import upload_dir
+    from app.services.omics_parser import read_text
+
+    project = _document_project(session, document)
+    if project is None:
+        return []
+    rows = session.exec(
+        select(Document, Sample, Experiment)
+        .join(Sample, col(Document.sample_id) == col(Sample.id))
+        .join(Experiment, col(Sample.experiment_id) == col(Experiment.id))
+        .where(
+            col(Experiment.project_id) == project.id,
+            col(Document.data_type) == DataType.expression,
+        )
+    ).all()
+    out: list[dict[str, Any]] = []
+    for doc, _sample, _experiment in rows[:10]:
+        path = upload_dir() / Path(doc.file_url).name
+        if not path.exists():
+            continue
+        try:
+            text = read_text(path)
+        except (OSError, ValueError):
+            continue
+        out.append({
+            "filename": doc.filename,
+            "text": text,
+            "declared_assembly": _declared_assembly(session, doc),
+            "sha256": doc.sha256,
+        })
+    return out
+
+
+@router.post("/documents/{document_id}/consensus/transcriptomics")
+def transcriptomics_consensus_variants(
+    session: SessionDep,
+    current_user: CurrentUser,
+    document_id: UUID,
+    body: EvidenceRequest,
+) -> dict[str, Any]:
+    """Transcriptomics evidence for applied variants (Story 67-D,
+    issue 91): GTEx median TPM by tissue for the annotated gene
+    plus own RNA-seq gene row from same-project expression
+    documents behind a compatibility gate. Splicing evidence is
+    explicitly refused (gene-level data cannot measure splicing).
+    Expression is context only, never an impact claim."""
+    document = _owned_variants_document(session, current_user, document_id)
+    return transcriptomics_evidence.annotate_transcriptomics(
+        body.assembly,
+        [v.model_dump() for v in body.variants],
+        _project_expression_documents(session, document),
     )
