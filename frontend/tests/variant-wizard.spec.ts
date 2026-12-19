@@ -223,7 +223,9 @@ test("wizard: 67-E literature is context + gated gap, never Sage", () => {
   expect(arg.sage.length).toBe(base.sage.length)
   expect(
     arg.skeptic.some(
-      (b) => b.source === "LitVar / PubMed" && b.text.includes("presence is context only"),
+      (b) =>
+        b.source === "LitVar / PubMed" &&
+        b.text.includes("presence is context only"),
     ),
   ).toBe(true)
   expect(arg.gaps.some((b) => b.text.includes("not read or summarised"))).toBe(
