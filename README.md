@@ -66,7 +66,7 @@ The workspace is real end to end: raw upload or public import → extraction →
 Tracked as [GitHub issues](https://github.com/Sirius1616/OmicTerms/issues):
 
 - Visualization layer — server-generated plots and interactive charts over analysis results
-- Variant annotation track — QC, ClinVar, mutation signatures, VEP-lite protein consequences
+- Variant annotation extensions — QC tracks and mutation signatures (consequence, ClinVar/gnomAD/AlphaMissense evidence, predictor panel, protein/expression/literature context, and the Variant Wizard are live as research annotation; see [docs/variant-evidence.md](docs/variant-evidence.md))
 - Reports — structured, evidence-cited documents with deterministic consistency gates and export
 - AI explanation and Q&A layer — the UI surface exists; the backend service is not wired yet
 - OmicTerms Academy — a guided learning area
