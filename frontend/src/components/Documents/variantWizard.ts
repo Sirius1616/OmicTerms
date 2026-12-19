@@ -231,6 +231,62 @@ export function buildWizardArgument(
     })
   }
 
+  // --- Predictor panel (Story 67-B): individual scores, no combined ---
+  const predictors = annotation?.predictors
+  if (predictors) {
+    const cadd = predictors.cadd
+    if (
+      cadd.status === "ok" &&
+      cadd.phred !== null &&
+      cadd.phred !== undefined
+    ) {
+      const bullet = {
+        text: `CADD PHRED ${cadd.phred.toFixed(1)} — ${cadd.direction.replace(/_/g, " ")} computational evidence (non-commercial via Ensembl VEP).`,
+        source: "CADD",
+      }
+      if (cadd.direction === "deleterious_direction") sage.push(bullet)
+      else if (cadd.direction === "benign_direction") skeptic.push(bullet)
+      else gaps.push(bullet)
+    }
+    const revel = predictors.revel
+    if (
+      revel.status === "ok" &&
+      revel.score !== null &&
+      revel.score !== undefined
+    ) {
+      const bullet = {
+        text: `REVEL ${revel.score.toFixed(3)} — ${revel.direction.replace(/_/g, " ")} computational evidence for this missense change.`,
+        source: "REVEL",
+      }
+      if (revel.direction === "deleterious_direction") sage.push(bullet)
+      else skeptic.push(bullet)
+    }
+    const splice = predictors.spliceai
+    if (
+      splice.status === "ok" &&
+      splice.max_delta !== null &&
+      splice.max_delta !== undefined
+    ) {
+      const bullet = {
+        text: `SpliceAI max Δ ${splice.max_delta.toFixed(2)} — ${splice.direction.replace(/_/g, " ")} (heuristic splice prediction, not measured splicing).`,
+        source: "SpliceAI",
+      }
+      if (splice.direction === "splice_direction") sage.push(bullet)
+      else if (splice.direction === "no_splice_direction") skeptic.push(bullet)
+      else gaps.push(bullet)
+    }
+    if (!predictors.agreement.concordant) {
+      skeptic.push({
+        text: `Predictors disagree: ${predictors.agreement.deleterious_direction} deleterious-direction vs ${predictors.agreement.benign_direction} benign-direction. The disagreement is reported, never averaged into a combined score.`,
+        source: "Predictor panel",
+      })
+    }
+    gaps.push({
+      text: "ESM predictor unavailable — no open per-variant API; its absence is a gap, not a neutral score.",
+      source: "ESM",
+    })
+  }
+
   // --- Sample / workspace context (always honest caveats) ---
   if (variant.genotype_class === "het") {
     skeptic.push({

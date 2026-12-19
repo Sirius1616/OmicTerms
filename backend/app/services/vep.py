@@ -70,6 +70,121 @@ def _pick_transcript(entry: dict[str, Any]) -> dict[str, Any] | None:
     return consequences[0]
 
 
+def _direction(score: float | None, high: float, low: float) -> str:
+    """Direction of computational evidence only — never a combined
+    score. Thresholds are documented per predictor in
+    docs/variant-evidence.md (Story 67-B)."""
+    if score is None:
+        return "unavailable"
+    if score >= high:
+        return "deleterious_direction"
+    if score < low:
+        return "benign_direction"
+    return "indeterminate"
+
+
+def _predictors(picked: dict[str, Any]) -> dict[str, Any]:
+    """Story 67-B predictor panel: individual scores, conflict-first.
+
+    CADD / REVEL / SpliceAI are served by Ensembl VEP for
+    non-commercial use only (see docs/variant-evidence.md); scores
+    are fetched per variant and never redistributed as a dataset.
+    AlphaMissense is CC BY 4.0. ESM has no open per-variant API we
+    can call truthfully, so it is explicit ``unavailable`` — never
+    zero, never interpolated. No combined/consensus score exists.
+    """
+    terms = picked.get("consequence_terms") or []
+    missense = "missense_variant" in terms
+    cadd_phred = picked.get("cadd_phred")
+    revel = picked.get("revel")
+    am = picked.get("alphamissense") or {}
+    am_score = am.get("am_pathogenicity")
+    splice = picked.get("spliceai") or {}
+    deltas = {
+        k: splice.get(k) for k in ("DS_AG", "DS_AL", "DS_DG", "DS_DL")
+    }
+    delta_values = [v for v in deltas.values() if isinstance(v, (int, float))]
+    max_delta = max(delta_values) if delta_values else None
+
+    predictors: dict[str, Any] = {
+        "cadd": {
+            "status": "ok" if cadd_phred is not None else "unavailable",
+            "phred": cadd_phred,
+            "raw": picked.get("cadd_raw"),
+            # PHRED >=20 = top 1% predicted deleterious; <10 benign-dir.
+            "direction": _direction(cadd_phred, 20.0, 10.0),
+            "licence": "non-commercial use via Ensembl VEP",
+        },
+        "revel": {
+            "status": (
+                "ok" if revel is not None
+                else "unavailable" if missense else "not_applicable"
+            ),
+            "score": revel,
+            "direction": _direction(revel, 0.5, 0.5) if missense else "not_applicable",
+            "licence": "non-commercial use via Ensembl VEP",
+        },
+        "alphamissense": {
+            "status": (
+                "ok" if am_score is not None
+                else "unavailable" if missense else "not_applicable"
+            ),
+            "score": am_score,
+            "class": am.get("am_class"),
+            "direction": (
+                "deleterious_direction"
+                if am.get("am_class") == "likely_pathogenic"
+                else "benign_direction"
+                if am.get("am_class") == "likely_benign"
+                else "indeterminate" if am_score is not None
+                else "unavailable" if missense else "not_applicable"
+            ),
+            "licence": "CC BY 4.0 (DeepMind via Ensembl VEP)",
+        },
+        "esm": {
+            "status": "unavailable",
+            "score": None,
+            "direction": "unavailable",
+            "reason": "No open per-variant ESM API available to this workspace; not estimated.",
+        },
+        "spliceai": {
+            "status": "ok" if max_delta is not None else "unavailable",
+            "max_delta": max_delta,
+            "deltas": deltas,
+            "positions": {
+                k: splice.get(k) for k in ("DP_AG", "DP_AL", "DP_DG", "DP_DL")
+            },
+            "symbol": splice.get("SYMBOL"),
+            "heuristic": True,
+            "direction": (
+                "splice_direction" if max_delta is not None and max_delta >= 0.5
+                else "no_splice_direction" if max_delta is not None and max_delta < 0.2
+                else "indeterminate" if max_delta is not None
+                else "unavailable"
+            ),
+            "licence": "non-commercial use via Ensembl VEP (Illumina)",
+        },
+    }
+    counted = [
+        predictors[k]["direction"]
+        for k in ("cadd", "revel", "alphamissense")
+    ]
+    agreement = {
+        "deleterious_direction": counted.count("deleterious_direction"),
+        "benign_direction": counted.count("benign_direction"),
+        "indeterminate": counted.count("indeterminate"),
+        "unavailable_or_not_applicable": sum(
+            1 for d in counted if d in ("unavailable", "not_applicable")
+        ),
+    }
+    agreement["concordant"] = (
+        agreement["deleterious_direction"] == 0
+        or agreement["benign_direction"] == 0
+    )
+    predictors["agreement"] = agreement
+    return predictors
+
+
 def _shape(
     variant: dict[str, Any], entry: dict[str, Any] | None
 ) -> dict[str, Any]:
@@ -113,6 +228,7 @@ def _shape(
         # CC BY 4.0 (DeepMind). Absent for non-missense — shown as
         # not applicable, never as a zero score.
         "alphamissense": picked.get("alphamissense"),
+        "predictors": _predictors(picked),
     }
 
 
@@ -154,6 +270,11 @@ def annotate_variants(
             "canonical": 1,
             "hgvs": 1,
             "AlphaMissense": 1,
+            # Story 67-B predictor panel (non-commercial via VEP for
+            # CADD/REVEL/SpliceAI; labelled as such in UI + docs).
+            "CADD": 1,
+            "REVEL": 1,
+            "SpliceAI": 2 if assembly == "GRCh38" else 1,
         }
         try:
             with httpx.Client() as client:
