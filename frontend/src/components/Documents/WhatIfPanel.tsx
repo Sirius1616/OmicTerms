@@ -283,8 +283,11 @@ export default function WhatIfPanel({
                         ) : null}
                         {!missense && ann.status === "ok" ? (
                           <span className="text-xs text-muted-foreground">
-                            non-coding / no amino-acid change claimed for this
-                            hypothetical
+                            {(ann.consequence_terms ?? []).includes(
+                              "synonymous_variant",
+                            )
+                              ? "synonymous — amino acid unchanged for this hypothetical"
+                              : "non-coding — no amino-acid change claimed for this hypothetical"}
                           </span>
                         ) : null}
                       </div>

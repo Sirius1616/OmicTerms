@@ -248,10 +248,10 @@ export default function VariantWizardPanel({
               {annotation.data
                 ? ` release ${annotation.data.stamp.ensembl_release ?? "unknown"}`
                 : " (unavailable)"}{" "}
-              · gnomAD
+              ·{" "}
               {evidence.data
-                ? ` ${evidence.data.stamps.gnomad.dataset_label}`
-                : " (unavailable)"}{" "}
+                ? evidence.data.stamps.gnomad.dataset_label
+                : "gnomAD (unavailable)"}{" "}
               · ClinVar via NCBI E-utilities · AlphaMissense via Ensembl VEP.
               Rule-based synthesis over these items only; no new data leaves the
               server.

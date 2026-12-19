@@ -60,6 +60,18 @@ test.describe("Public landing page", () => {
         name: "Built for research data integrity",
       }),
     ).toBeVisible()
+    for (const feature of [
+      "Inspect the molecule",
+      "What-if mutation mode",
+      "The Variant Wizard",
+    ]) {
+      await expect(
+        page.getByRole("heading", { name: feature, exact: true }),
+      ).toBeVisible()
+    }
+    await expect(
+      page.getByText(/deterministic rule-based synthesis \(no LLM yet\)/),
+    ).toBeVisible()
     await expect(page.getByText("Sample data", { exact: true })).toBeVisible()
     await expect(
       page.getByRole("heading", { name: "No evidence, no publication." }),

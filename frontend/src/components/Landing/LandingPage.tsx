@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileCheck,
   Fingerprint,
+  FlaskConical,
   FolderTree,
   History,
   Link2,
@@ -16,6 +17,7 @@ import {
   Play,
   Scale,
   ShieldCheck,
+  Sparkles,
   Upload,
 } from "lucide-react"
 
@@ -90,6 +92,21 @@ const FEATURES = [
     icon: Network,
     title: "Evidence graph",
     body: "Projects, documents, runs, and findings connected in one graph, so any published claim can be walked back to the data behind it.",
+  },
+  {
+    icon: Dna,
+    title: "Inspect the molecule",
+    body: "Consensus reconstruction applies your VCF to the reference and lets you pick any base pair: hydrogen bonds, atom lines, codon and consequence, synced across explorer, table and evidence.",
+  },
+  {
+    icon: FlaskConical,
+    title: "What-if mutation mode",
+    body: "Change a base hypothetically and watch bonding, consequence and evidence update — revert in one click; your real data is never touched.",
+  },
+  {
+    icon: Sparkles,
+    title: "The Variant Wizard",
+    body: "Summon the Variant Wizard. Every claim cited. No verdict invented. Sage and Skeptic argue an uncertain variant from fetched evidence only, name the gaps, and leave the decision to the human. Wizard v1 is deterministic rule-based synthesis (no LLM yet). Research annotation, never a clinical classification.",
   },
 ] as const
 
@@ -289,7 +306,10 @@ export function LandingPage() {
                 traceable workspace: import and validate datasets, run
                 differential expression and PCA, and publish findings that must
                 cite their primary evidence. If a claim cannot be walked back to
-                data, it does not ship.
+                data, it does not ship. Reconstruct a sample's DNA sequence from
+                its variants, inspect any base pair and its bonds, test
+                hypothetical mutations, and summon The Variant Wizard to argue
+                both sides of an uncertain variant — every claim cited.
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <Button asChild size="lg">
@@ -382,9 +402,12 @@ export function LandingPage() {
                 Built for research data integrity
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
-                Everything below is live in the workspace today. In progress on
-                the roadmap: richer visualisation, variant annotation, reports
-                and export, and an AI explanation layer.
+                Everything below is live in the workspace today, including
+                transcript consequence (Ensembl VEP),
+                ClinVar/gnomAD/AlphaMissense evidence badges, and The Variant
+                Wizard's cited Sage-vs-Skeptic argument. In progress: richer 3D
+                visualisation, reports and export, and a full LLM explanation
+                layer.
               </p>
             </div>
             <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
