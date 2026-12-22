@@ -269,4 +269,4 @@ docs/
 
 ## License
 
-Private.
+MIT — see the LICENSE file.
