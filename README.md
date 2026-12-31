@@ -2,17 +2,19 @@
 
 [![CI](https://github.com/Sirius1616/OmicTerms/actions/workflows/ci.yml/badge.svg)](https://github.com/Sirius1616/OmicTerms/actions/workflows/ci.yml)
 
-**Your genome, explained in plain English.**
+**Findings your data can stand behind.**
 
-OmicTerms is a multi-omics research workspace that takes the files real science produces — variant calls, expression matrices, methylation tables, peak calls — and makes them readable, checkable, connected, and computable. Every dataset keeps its provenance, every claim must cite its evidence, every number comes from a deterministic run you can audit, and nothing is presented as validated unless a deterministic check says so.
+OmicTerms is a provenance-first multi-omics research workspace that takes the files real science produces — variant calls, expression matrices, methylation tables, peak calls — and makes them readable, checkable, connected, and computable. Every dataset keeps its provenance, every claim must cite its evidence, every number comes from a deterministic run you can audit, and nothing is presented as validated unless a deterministic check says so.
 
-Built to support research into **epigenomic drift** — how the genome's regulatory state shifts over time in cancer and neurodegeneration.
+**Live:** [omicterms.online](https://omicterms.online) · **Demo:** [walkthrough video](https://omicterms.online/demo-walkthrough-2026-12-18.mp4)
+
+Originally built to support research into **epigenomic drift** — how the genome's regulatory state shifts over time in cancer and neurodegeneration.
 
 ---
 
 ## Why this matters
 
-Whole-genome sequencing now costs less than a nice dinner, and epigenomics can spot regulatory drift years before symptoms appear. But the people who need that information most — patients, clinicians, researchers from other fields — cannot read the raw output. The goal: **nobody should need a PhD to understand their own genome.**
+Sequencing data is cheap to produce and hard to trust: files arrive in incompatible formats and assemblies, validation is skipped, and findings get separated from the evidence behind them. OmicTerms keeps the chain intact — import, validate, analyse, and cite — so a result can always be traced back to the exact data, checks, and sources that produced it.
 
 ---
 
@@ -52,6 +54,17 @@ The workspace is real end to end: raw upload or public import → extraction →
 - **Append-only provenance log** — every meaningful mutation is journaled with request-id correlation and surfaced as activity timelines on the dashboard and project pages
 - **Analysis run records** — the provenance backbone for compute: tool identity and SHA-256 input/output references, with a compare-and-set status lifecycle
 
+### Variant interpretation & evidence
+
+Research annotation only — never diagnosis, never an ACMG final classification. Every score is shown individually with its source and retrieval stamp; disagreement is reported, never averaged into a combined score, and missing data is explicit `unavailable` / `not_applicable`, never zero. Only variant coordinates/alleles leave the server ([rule book](docs/variant-evidence.md)).
+
+- **Base-pair explorer & what-if mode** — inspect any base pair and its hydrogen bonds across the helix, sequence, and applied-variant table; change a base hypothetically and watch bonding, consequence, and evidence update, then revert in one click — nothing is saved until applied
+- **Transcript consequence** — Ensembl VEP annotation (release-pinned and cached, MANE transcript preferred) with protein consequence for coding variants and truthful 5′UTR/intron calls for non-coding ones
+- **Evidence badges** — ClinVar significance, gnomAD population frequency (absence means not observed, never AF 0), and AlphaMissense pathogenicity, matched to the exact allele and degrading independently when a source is unavailable
+- **Predictor panel** — CADD, REVEL, and SpliceAI shown side by side with documented direction thresholds and an agreement summary; no combined score (CADD/REVEL/SpliceAI are non-commercial via VEP — commercial deployment needs the relevant licences first)
+- **Protein, expression & literature context** — UniProt domain/feature overlap with an isoform-numbering guard, AlphaFold per-residue pLDDT, GTEx tissue expression, and exact-variant LitVar/PubMed retrieval with gene-level counts labelled context-only
+- **The Variant Wizard** — a deterministic Sage-vs-Skeptic evidence debate: every claim cited to stamped evidence, dissent and gaps recorded, no verdict invented (rule-based today; no LLM is wired in yet)
+
 ### Search & everyday UX
 
 - **Global search** — debounced server-side document search plus client-side project filtering from any authenticated page
@@ -65,10 +78,10 @@ The workspace is real end to end: raw upload or public import → extraction →
 
 Tracked as [GitHub issues](https://github.com/Sirius1616/OmicTerms/issues):
 
-- Visualization layer — server-generated plots and interactive charts over analysis results
-- Variant annotation extensions — QC tracks and mutation signatures (consequence, ClinVar/gnomAD/AlphaMissense evidence, predictor panel, protein/expression/literature context, and the Variant Wizard are live as research annotation; see [docs/variant-evidence.md](docs/variant-evidence.md))
+- Visualization layer — server-generated plots, interactive charts, and richer 3D structure views over analysis results
+- Variant annotation extensions — QC tracks and mutation signatures (consequence, evidence badges, predictor panel, protein/expression/literature context, and the Variant Wizard are already live; see above)
 - Reports — structured, evidence-cited documents with deterministic consistency gates and export
-- AI explanation and Q&A layer — the UI surface exists; the backend service is not wired yet
+- AI explanation and Q&A layer — the UI surface exists; the backend LLM service is not wired yet, and the Variant Wizard remains deterministic until it is
 - OmicTerms Academy — a guided learning area
 - Public-data adapters beyond GEO (ENA, SRA, PRIDE)
 
@@ -261,6 +274,7 @@ docs/
 | [`docs/adapters.md`](docs/adapters.md) | tool/format registry semantics, the adapter mapping table, and the public-import execution flow |
 | [`docs/compatibility-rules.md`](docs/compatibility-rules.md) | the deterministic dataset compatibility rule table |
 | [`docs/consensus-rules.md`](docs/consensus-rules.md) | region consensus reconstruction rules, skip reasons, cache, and limits |
+| [`docs/variant-evidence.md`](docs/variant-evidence.md) | variant annotation sources, thresholds, licence boundaries, and the Variant Wizard rules |
 | [`docs/deploy-railway.md`](docs/deploy-railway.md) | full Railway deployment walkthrough |
 | [`docs/contributing.md`](docs/contributing.md) | CI quality gates and how to run them locally |
 | [`docs/design-tokens.md`](docs/design-tokens.md) | frontend design-token reference |
