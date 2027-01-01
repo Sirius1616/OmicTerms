@@ -5,11 +5,16 @@ These target the stdlib-only ``omics_parser`` and the text-level routing of
 manually against ``backend/app/services/*.{pdf,png,docx}``.
 """
 
+import gzip
 from pathlib import Path
 
 import pytest
 
-from app.services.extraction import ExtractionResult, extract_text
+from app.services.extraction import (
+    ExtractionResult,
+    UnsupportedFormat,
+    extract_text,
+)
 from app.services.omics_parser import parse_omics
 
 pytestmark = pytest.mark.unit
@@ -107,3 +112,26 @@ class TestExtractText:
         path = _write(tmp_path, "notes.md", PROSE)
         result = extract_text(str(path))
         assert result.kind == "text"
+
+    def test_gzip_wrapped_matrix_is_extracted(self, tmp_path):
+        path = tmp_path / "counts.tsv.gz"
+        path.write_bytes(gzip.compress(MATRIX_TSV.encode()))
+        result = extract_text(str(path))
+        assert result.kind == "matrix"
+        assert result.structure["row_count"] == 3
+
+    def test_gzip_decompression_cap_rejects_bomb(self, tmp_path):
+        # Highly compressible payload: tiny on disk, far past the cap
+        # once decompressed.
+        path = tmp_path / "bomb.txt.gz"
+        path.write_bytes(gzip.compress(b"a" * 100_000))
+        with pytest.raises(UnsupportedFormat, match="exceeds"):
+            extract_text(str(path), max_decompressed_size=1_024)
+
+    def test_gzip_at_cap_is_allowed(self, tmp_path):
+        payload = (PROSE * 10).encode()
+        path = tmp_path / "note.txt.gz"
+        path.write_bytes(gzip.compress(payload))
+        result = extract_text(str(path), max_decompressed_size=len(payload))
+        assert result.kind == "text"
+        assert result.text == payload.decode()

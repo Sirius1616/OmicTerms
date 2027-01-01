@@ -9,6 +9,7 @@ from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine
 from sqlmodel.pool import StaticPool
 
+from app.core.rate_limit import reset_rate_limiters
 from app.crud import get_session
 from app.main import app
 
@@ -35,6 +36,15 @@ def create_db_and_tables() -> Generator[None]:
     SQLModel.metadata.create_all(engine)
     yield
     SQLModel.metadata.drop_all(engine)
+
+
+@pytest.fixture(autouse=True)
+def reset_auth_rate_limiters() -> Generator[None]:
+    # Every test calls the auth routes from the same client IP; without a
+    # reset, hits would accumulate across tests and trip the limits.
+    reset_rate_limiters()
+    yield
+    reset_rate_limiters()
 
 
 @pytest.fixture()

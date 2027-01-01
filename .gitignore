@@ -2,6 +2,7 @@
 job-search/
 
 # Secrets & cookies
+session.json
 cookies.txt
 *.pem
 frontend/.env
