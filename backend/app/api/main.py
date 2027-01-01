@@ -10,6 +10,7 @@ from app.api.routes import (
     imports,
     jobs,
     login,
+    manifest,
     private,
     projects,
     registry,
@@ -45,3 +46,4 @@ api_router.include_router(runs.router)
 api_router.include_router(findings.router)
 api_router.include_router(registry.router)
 api_router.include_router(compatibility.router)
+api_router.include_router(manifest.router)
