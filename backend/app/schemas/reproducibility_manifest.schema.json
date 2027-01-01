@@ -1,0 +1,859 @@
+{
+  "$defs": {
+    "artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "sha256",
+        "size_bytes",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "document": {
+      "additionalProperties": false,
+      "properties": {
+        "data_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experiment_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extraction_status": {
+          "type": "string"
+        },
+        "filename": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "coordinate_system": {
+              "type": "string"
+            },
+            "genome_assembly": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recorded_at": {
+              "$ref": "#/$defs/timestamp_or_null"
+            },
+            "reference_database": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_tool": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_tool_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "genome_assembly",
+            "coordinate_system",
+            "source_tool",
+            "source_tool_version",
+            "reference_database",
+            "recorded_at"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "sample_id": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256_or_null"
+        },
+        "size_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "additionalProperties": false,
+          "properties": {
+            "fetched_at": {
+              "$ref": "#/$defs/timestamp_or_null"
+            },
+            "repo": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "repo",
+            "source_id",
+            "source_url",
+            "fetched_at"
+          ],
+          "type": "object"
+        },
+        "uploaded_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        }
+      },
+      "required": [
+        "id",
+        "filename",
+        "data_type",
+        "extraction_status",
+        "sha256",
+        "size_bytes",
+        "uploaded_at",
+        "sample_id",
+        "experiment_id",
+        "source",
+        "metadata"
+      ],
+      "type": "object"
+    },
+    "event": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "actor_type": {
+          "type": "string"
+        },
+        "entity_id": {
+          "type": "string"
+        },
+        "entity_type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "entity_type",
+        "entity_id",
+        "actor_type",
+        "occurred_at",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "finding": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "evidence": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "created_at": {
+                "$ref": "#/$defs/timestamp_or_null"
+              },
+              "id": {
+                "type": "string"
+              },
+              "quote_or_field": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "role": {
+                "type": "string"
+              },
+              "target_id": {
+                "type": "string"
+              },
+              "target_type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "target_type",
+              "target_id",
+              "role",
+              "quote_or_field",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "supersedes_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "validation_state": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "status",
+        "validation_state",
+        "version",
+        "supersedes_id",
+        "created_at",
+        "updated_at",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "run": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/artifact"
+          },
+          "type": "array"
+        },
+        "config_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "finished_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "hash_chain": {
+          "additionalProperties": false,
+          "properties": {
+            "config_hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "input_sha256": {
+              "items": {
+                "$ref": "#/$defs/sha256"
+              },
+              "type": "array"
+            },
+            "output_sha256": {
+              "items": {
+                "$ref": "#/$defs/sha256"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "input_sha256",
+            "output_sha256",
+            "config_hash"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "input_refs": {
+          "type": "array"
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output_refs": {
+          "type": "array"
+        },
+        "parameters": {
+          "type": "object"
+        },
+        "runtime_info": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "started_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "tool_name",
+        "tool_version",
+        "adapter_id",
+        "status",
+        "parameters",
+        "config_hash",
+        "input_refs",
+        "output_refs",
+        "runtime_info",
+        "notes",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "artifacts",
+        "hash_chain"
+      ],
+      "type": "object"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "sha256_or_null": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timestamp_or_null": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "validation_run": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finished_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "id": {
+          "type": "string"
+        },
+        "issue_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "issues": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "field": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "severity": {
+                "type": "string"
+              },
+              "suggestion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "severity",
+              "message",
+              "detail",
+              "field",
+              "path",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "started_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "status": {
+          "type": "string"
+        },
+        "subject_id": {
+          "type": "string"
+        },
+        "subject_type": {
+          "type": "string"
+        },
+        "trigger": {
+          "type": "string"
+        },
+        "validator_set_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "subject_type",
+        "subject_id",
+        "document_id",
+        "trigger",
+        "status",
+        "validator_set_version",
+        "started_at",
+        "finished_at",
+        "issue_counts",
+        "issues"
+      ],
+      "type": "object"
+    },
+    "variant_evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_refs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "sha256": {
+                "$ref": "#/$defs/sha256"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "assembly": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assembly_declared": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "clinvar_matched": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "counts": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "document_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "sources": {
+          "additionalProperties": {
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "stamp_source": {
+          "enum": [
+            "artifact",
+            "runtime_info",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncation": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "document_id",
+        "tool_name",
+        "tool_version",
+        "status",
+        "assembly",
+        "assembly_declared",
+        "counts",
+        "truncation",
+        "clinvar_matched",
+        "sources",
+        "stamp_source",
+        "artifact_refs",
+        "note"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://omicterms.online/schemas/reproducibility_manifest/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Story 35 / issue #53. Deterministic record of how a project, document, analysis run, or finding was produced. content_hash is the sha256 of the canonical JSON (sorted keys) of every field except generated_at and content_hash itself, so two exports of an unchanged entity differ only in generated_at. Export is a record of inputs, not a guarantee of reproducibility. Variant-evidence entries carry source stamps and counts only, never per-variant annotation values.",
+  "properties": {
+    "content_hash": {
+      "$ref": "#/$defs/sha256"
+    },
+    "counts": {
+      "additionalProperties": false,
+      "properties": {
+        "artifacts": {
+          "type": "integer"
+        },
+        "documents": {
+          "type": "integer"
+        },
+        "events": {
+          "type": "integer"
+        },
+        "findings": {
+          "type": "integer"
+        },
+        "runs": {
+          "type": "integer"
+        },
+        "validation_runs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "documents",
+        "validation_runs",
+        "runs",
+        "artifacts",
+        "findings",
+        "events"
+      ],
+      "type": "object"
+    },
+    "documents": {
+      "items": {
+        "$ref": "#/$defs/document"
+      },
+      "type": "array"
+    },
+    "entity": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256_or_null"
+        },
+        "type": {
+          "enum": [
+            "project",
+            "document",
+            "run",
+            "finding"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/event"
+      },
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "type": "array"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "generator": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "integrity_statement": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "reproducibility_manifest"
+      ],
+      "type": "string"
+    },
+    "missing_provenance": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "entity_type",
+          "entity_id",
+          "message"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "missing_provenance_count": {
+      "type": "integer"
+    },
+    "project": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "$ref": "#/$defs/timestamp_or_null"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "runs": {
+      "items": {
+        "$ref": "#/$defs/run"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "enum": [
+        "1.0"
+      ],
+      "type": "string"
+    },
+    "validation_runs": {
+      "items": {
+        "$ref": "#/$defs/validation_run"
+      },
+      "type": "array"
+    },
+    "variant_evidence": {
+      "items": {
+        "$ref": "#/$defs/variant_evidence"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "generator",
+    "integrity_statement",
+    "entity",
+    "project",
+    "documents",
+    "validation_runs",
+    "runs",
+    "variant_evidence",
+    "findings",
+    "events",
+    "missing_provenance",
+    "missing_provenance_count",
+    "counts",
+    "generated_at",
+    "content_hash"
+  ],
+  "title": "OmicTerms Reproducibility Passport manifest",
+  "type": "object"
+}
