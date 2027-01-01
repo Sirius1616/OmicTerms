@@ -28,7 +28,7 @@ def verify_password(
 
 def create_access_token(sub: str | Any, exp: timedelta) -> str:
     expire = exp + datetime.now(UTC)
-    payload = {"sub": str(sub), "exp": expire}
+    payload = {"sub": str(sub), "exp": expire, "purpose": "access"}
     token = jwt.encode(
         payload=payload, algorithm=settings.ALGORITHM, key=settings.SECRET_KEY
     )
