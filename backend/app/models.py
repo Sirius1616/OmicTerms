@@ -1050,6 +1050,7 @@ class Token(SQLModel):
 
 class TokenPayload(SQLModel):
     sub: str | None = None
+    purpose: str | None = None
 
 
 class ResetToken(SQLModel, table=True):

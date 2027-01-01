@@ -27,6 +27,14 @@ def get_current_user(session: SessionDep, token: TokenDep) -> User:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Credentials cannot be verified",
         )
+    # A password-reset token (or any non-access token) must never work
+    # as an access token. Legacy access tokens issued before the purpose
+    # claim existed carry no purpose and stay valid until they expire.
+    if token_data.purpose not in (None, "access"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Credentials cannot be verified",
+        )
     user_email = token_data.sub
     if not user_email:
         raise HTTPException(

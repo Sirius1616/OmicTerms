@@ -2,7 +2,6 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import HTMLResponse
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app import crud
@@ -49,9 +48,10 @@ def recover_password(email: str, session: SessionDep) -> AuthMessage:
         send_email(email_to=user.email,
                    subject=email_data.subject,
                    html_content=email_data.html_content)
-        return AuthMessage(message="Reset token is sent to your mail")
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND, detail="User does not exist"
+    # Always the same response, whether or not the account exists,
+    # so this endpoint cannot be used to enumerate registered emails.
+    return AuthMessage(
+        message="If an account with that email exists, a reset link has been sent"
     )
 
 
@@ -68,15 +68,4 @@ def reset_password(session: SessionDep, password_update: NewPassword) -> AuthMes
                      user_in=user_in, 
                      db_user=user)
     return AuthMessage(message="Password updated successfully")
-
-
-@router.post("/password-recovery-html-content/{email}")
-def recover_password_html(email: str, session: SessionDep) -> HTMLResponse:
-    user = crud.get_user_by_email(email=email, session=session)
-    if not user:
-        raise HTTPException(status_code=404, detail="User does not exist on the server")
-    token = create_password_reset_token(email=email)
-    email_data = generate_password_reset_email(email=email, email_to=user.email, token=token)
-    return HTMLResponse(content=email_data.html_content, 
-                        headers={"subject": email_data.subject})
 

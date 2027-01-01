@@ -73,3 +73,35 @@ def test_password_reset_actually_changes_password(client, session):
     )
     assert new_login.status_code == 200, new_login.text
     assert new_login.json()["access_token"]
+
+
+def test_password_recovery_html_content_endpoint_is_gone(client, session):
+    # The old unauthenticated endpoint returned the reset email (with a
+    # live reset token) to anyone who knew an account email. It must
+    # not exist anymore.
+    email = f"html-{uuid.uuid4().hex[:8]}@example.com"
+    create_user(session, email)
+    res = client.post(f"/api/v1/password-recovery-html-content/{email}")
+    assert res.status_code == 404
+
+
+def test_password_reset_token_cannot_be_used_as_access_token(client, session):
+    email = f"purpose-{uuid.uuid4().hex[:8]}@example.com"
+    create_user(session, email)
+    reset_token = create_password_reset_token(email=email)
+    res = client.get(
+        "/api/v1/users/me", headers={"Authorization": f"Bearer {reset_token}"}
+    )
+    assert res.status_code == 401
+
+
+def test_password_recovery_does_not_enumerate_accounts(client, monkeypatch):
+    # Unknown and known emails get the identical response.
+    sent = []
+    monkeypatch.setattr(
+        "app.api.routes.login.send_email", lambda **kwargs: sent.append(kwargs)
+    )
+    unknown = client.post("/api/v1/password-recovery/nobody-here@example.com")
+    assert unknown.status_code == 200
+    assert sent == []
+    assert "If an account" in unknown.json()["message"]
