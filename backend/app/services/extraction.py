@@ -7,6 +7,8 @@ Structured omics files (VCF/BED/tabular matrices) are also sniffed by
 content into ``Document.raw_extracted_json``.
 """
 
+import gzip
+import tempfile
 import uuid
 import zipfile
 from collections.abc import Callable
@@ -26,6 +28,15 @@ from app.services.omics_parser import read_text
 
 class UnsupportedFormat(Exception):
     """The file's inner format cannot be parsed yet (e.g. .xlsx)."""
+
+
+# Cap on gzip-decompressed size. Uploads are capped at 10 MiB
+# (settings.UPLOAD_MAX_SIZE), but a small .gz can expand orders of
+# magnitude beyond that (a decompression bomb), so decompression streams
+# to disk and aborts past 100 MiB -- 10x the upload cap, far above the
+# expansion of any legitimate omics text file that fits the upload limit.
+MAX_DECOMPRESSED_SIZE = 100 * 1024 * 1024
+_DECOMPRESS_CHUNK_SIZE = 1024 * 1024
 
 
 @dataclass
@@ -134,7 +145,9 @@ def _sniff_zip(file: str) -> str:
     return "unknown"
 
 
-def extract_text(file: str) -> ExtractionResult:
+def extract_text(
+    file: str, *, max_decompressed_size: int = MAX_DECOMPRESSED_SIZE
+) -> ExtractionResult:
     """Route a stored file to the right extractor and return its content."""
     path = Path(file)
     ext = path.suffix.lower()
@@ -143,19 +156,29 @@ def extract_text(file: str) -> ExtractionResult:
         # gzip-wrapped text (e.g. GEO supplementary `.fpkm_tracking.gz`):
         # decompress to a temp file and route on the inner extension; when
         # the inner suffix is unknown, route as tabular text so the matrix
-        # sniffer can still classify it.
-        import gzip as _gzip
-        import tempfile
-
+        # sniffer can still classify it. Streamed with a size cap so a
+        # decompression bomb cannot exhaust memory or disk.
         inner = path.stem  # e.g. GSE100001_genes-2.fpkm_tracking
         if Path(inner).suffix.lower() not in TEXT_EXTENSIONS:
             inner = f"{inner}.txt"
-        with _gzip.open(path, "rb") as compressed:
-            payload = compressed.read()
         temp = Path(tempfile.gettempdir()) / f"extract-{uuid.uuid4().hex}-{inner}"
         try:
-            temp.write_bytes(payload)
-            return extract_text(str(temp))
+            decompressed = 0
+            with (
+                gzip.open(path, "rb") as compressed,
+                temp.open("wb") as out,
+            ):
+                while chunk := compressed.read(_DECOMPRESS_CHUNK_SIZE):
+                    decompressed += len(chunk)
+                    if decompressed > max_decompressed_size:
+                        raise UnsupportedFormat(
+                            "Decompressed file exceeds the "
+                            f"{max_decompressed_size}-byte limit."
+                        )
+                    out.write(chunk)
+            return extract_text(
+                str(temp), max_decompressed_size=max_decompressed_size
+            )
         finally:
             temp.unlink(missing_ok=True)
 

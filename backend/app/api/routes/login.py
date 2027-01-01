@@ -7,6 +7,11 @@ from fastapi.security import OAuth2PasswordRequestForm
 from app import crud
 from app.api.deps import CurrentUser, SessionDep
 from app.core.config import settings
+from app.core.rate_limit import (
+    login_limiter,
+    password_recovery_limiter,
+    rate_limit,
+)
 from app.core.security import create_access_token
 from app.models import AuthMessage, NewPassword, Token, UserPublic, UserUpdate
 from app.utils import (
@@ -19,7 +24,11 @@ from app.utils import (
 router = APIRouter(tags=["auth"])
 
 
-@router.post("/login/access-token", response_model=Token)
+@router.post(
+    "/login/access-token",
+    response_model=Token,
+    dependencies=[Depends(rate_limit(login_limiter))],
+)
 def login_access_token(session: SessionDep, form_data: Annotated[OAuth2PasswordRequestForm, Depends()]):
     user = crud.authenticate(session=session, email=form_data.username, password=form_data.password)
     if not user:
@@ -37,7 +46,10 @@ def test_token(current_user: CurrentUser) -> UserPublic:
     return UserPublic.model_validate(current_user)
 
 
-@router.post("/password-recovery/{email}")
+@router.post(
+    "/password-recovery/{email}",
+    dependencies=[Depends(rate_limit(password_recovery_limiter))],
+)
 def recover_password(email: str, session: SessionDep) -> AuthMessage:
     user = crud.get_user_by_email(session=session, email=email)
     if user:

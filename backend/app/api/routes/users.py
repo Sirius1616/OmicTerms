@@ -7,6 +7,7 @@ from sqlmodel import col, func, select
 from app import crud
 from app.api.deps import CurrentUser, SessionDep, get_current_admin_user
 from app.core.config import settings
+from app.core.rate_limit import rate_limit, signup_limiter
 from app.core.security import hash_password, verify_password
 from app.models import (
     AuthMessage,
@@ -52,7 +53,12 @@ def create_user(session: SessionDep, user_in: UserCreate) -> UserPublic:
     return new_user
 
 
-@router.post("/signup", response_model=UserPublic, status_code=201)
+@router.post(
+    "/signup",
+    response_model=UserPublic,
+    status_code=201,
+    dependencies=[Depends(rate_limit(signup_limiter))],
+)
 def register_new_user(session: SessionDep, user_in: UserRegister) -> UserPublic:
     db_user = crud.get_user_by_email(session=session, email=user_in.email)
     if db_user:
